@@ -10,6 +10,8 @@
 //! (see docs/map.md).
 
 pub mod display;
+#[cfg(test)]
+mod lab_export;
 pub mod loader;
 pub mod service;
 pub mod status;

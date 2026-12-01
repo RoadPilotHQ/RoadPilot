@@ -8,6 +8,8 @@ src-tauri/gen/
 .env
 .env.*
 *.log
+# Map tiles derived from game files stay local (docs/maplibre-prototype.md).
+*.rpmt
 
 # Local-only tooling files
 CLAUDE.md

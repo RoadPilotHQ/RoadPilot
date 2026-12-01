@@ -8,6 +8,7 @@ import tauriConf from '../../../../src-tauri/tauri.conf.json'
 import appHtml from '../../../../index.html?raw'
 import viteConfig from '../../../../vite.config.ts?raw'
 import labHtml from '../index.html?raw'
+import atsHtml from '../ats.html?raw'
 
 const sources = import.meta.glob<string>('/src/**/*.{ts,tsx,mts,mjs,css,html}', {
   query: '?raw',
@@ -16,8 +17,11 @@ const sources = import.meta.glob<string>('/src/**/*.{ts,tsx,mts,mjs,css,html}', 
 })
 
 describe('MapLibre lab isolation', () => {
-  it('the lab page carries the production CSP verbatim', () => {
-    const meta = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(labHtml)
+  it.each([
+    ['synthetic', labHtml],
+    ['local ATS', atsHtml],
+  ])('the %s lab page carries the production CSP verbatim', (_, html) => {
+    const meta = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html)
     expect(meta?.[1]).toBe(tauriConf.app.security.csp)
   })
 

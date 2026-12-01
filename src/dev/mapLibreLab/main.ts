@@ -135,6 +135,7 @@ root.innerHTML = `
   <aside class="lab-panel">
     <h1>MapLibre lab (B1)</h1>
     <p class="note">Development only. Synthetic data at SCS-like magnitudes; planar CRS; offline.</p>
+    <p class="note"><a href="./ats.html">Local ATS tiles (separate page)</a></p>
     <label>Renderer <select id="renderer">
       <option value="maplibre">MapLibre GL JS</option>
       <option value="m3">M3 WebGL 2 prototype</option></select></label>

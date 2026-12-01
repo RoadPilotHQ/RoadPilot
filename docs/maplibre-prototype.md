@@ -2,7 +2,7 @@
 
 An isolated, development-only experiment: can MapLibre GL JS draw RoadPilot's road map in a flat, non-Mercator plane, with synthetic SCS-like coordinates, fully offline and under the production CSP?
 
-> **Scope:** prototype only. `RoadMapView.tsx`, `roadPainter.ts`, the Canvas 2D renderer, the M3 WebGL 2 prototype, the Rust MapService, RPMT, IPC, telemetry, SDK and Input Plugin are unchanged. Synthetic data only; no SCS geometry. Nothing in the app imports the lab, and the production build output is byte-identical to the build before B1.
+> **Scope:** prototype only. `RoadMapView.tsx`, `roadPainter.ts`, the Canvas 2D renderer, the M3 WebGL 2 prototype, the Rust MapService, RPMT, IPC, telemetry, SDK and Input Plugin are unchanged. B1 uses synthetic data only; no SCS geometry. Nothing in the app imports the lab, and the production build output is byte-identical to the build before B1 (measured at B1). A separate page shows a small local ATS cut-out ([Local ATS cut-out](#local-ats-cut-out-not-part-of-b1)); it is not part of B1.
 
 ## Status: B1 IMPLEMENTED – HARNESS AND WORKER PATH VALIDATED IN WEBVIEW2 (B1.5.4F GO) – ACCURACY UNRESOLVED, PERF / MEMORY / LABELS NOT TESTED – B1 NOT PASSED
 
@@ -44,6 +44,39 @@ Statements are marked **FACT** (follows from code, source or a test that ran), *
 | `package.json`                                 | `maplibre-gl` `6.19.0`, exact, `devDependencies` only                                                                              |
 
 The lab is at `http://127.0.0.1:1420/src/dev/mapLibreLab/index.html` on the dev server (`npm run dev`). `window.mapLibreLab` is the harness interface: `configure`, `run('pan' | 'zoom')`, `settle`, `accuracy`, `apiChecks`, `labelStats`, `contextLoss`, `release`, `remount`, `gpuInfo`, `state`.
+
+## Local ATS cut-out (not part of B1)
+
+A development-only data milestone: a small area of real ATS roads, from a locally generated RoadPilot-Map package, visible in the browser. It is **no B1 evidence** and no B1 acceptance: B1 stays **not passed**, and accuracy, performance and memory were not measured with this data. No dashboard or production code uses it.
+
+**Data flow:** local package → `src-tauri/src/map/lab_export.rs` (test-only module; the application's `loader::load` and `tiles::encode`) → eight RPMT tiles in a folder outside the repository → file dialog on `ats.html` → `decodeTile` and `atsTiles.ts` → GeoJSON in memory → MapLibre in `roadpilot:scs`.
+
+**Area:** level 0, tiles x −97…−96, z −69…−66: native X −99,328…−97,280, Z −70,656…−66,560.
+
+**Export** (once per package; existing files are never overwritten, and a folder inside a Git repository is refused):
+
+```powershell
+cd src-tauri
+$env:ROADPILOT_MAP_PACKAGE_ATS = "<folder of the ATS package>"
+$env:ROADPILOT_LAB_EXPORT_DIR  = "<new folder outside every repository>"
+cargo test --release --lib export_ats_lab_tiles -- --ignored --nocapture
+```
+
+**View:** `npm run dev`, open `http://127.0.0.1:1420/src/dev/mapLibreLab/ats.html` (linked from the synthetic lab) and select all eight `.rpmt` files. The page reads them in the browser; it sends and stores nothing. A selection that is incomplete, repeated, of another area or level, from different packages or malformed is rejected as a whole.
+
+**Keep local:** the tiles are derived from the user's game files. Do not commit, share or publish them or screenshots of them; the legal question is open ([ADR-004](architecture/ADR-004-map-data-formats.md), section 8). `*.rpmt` is ignored by Git.
+
+**Checked on 2026-12-01** (ATS package `cba63760bde5b3a1`; one load in headless Edge with software rendering, not WebView2; counts only): 8 tiles, 406 road entries, 384 unique roads (motorway 118, primary 51, local 168, minor 21, rail 26), 358 drawn and all 358 reported as rendered by `queryRenderedFeatures`; no chords, length mismatches or truncated tiles; no page errors and no request to another origin. The picture itself was not compared with the game or with the Canvas 2D view.
+
+**Limitations**
+
+- Road curves are the package's **estimated** Hermite curves, simplified by up to 0.5 units; their position accuracy is unmeasured.
+- Only roads are drawn. Junction and prefab geometry is not part of the display data, so gaps are expected there.
+- Road classes are RoadPilot's heuristic from lane types ([map.md](map.md#display-data-and-tiles)); the lab style draws motorway, primary, local and minor. Rail tracks are not drawn.
+- Chords (no curve) and length mismatches would look like any other road; the page only counts them (none in this cut-out).
+- Roads are not clipped: a road touching one of the tiles is drawn completely and may reach beyond the dashed outline. A road listed in several tiles is drawn once.
+- No names, labels, cities or truck position. No height order at bridges.
+- A tile does not name its game; the exporter accepts ATS packages only, and the page shows the package's content id.
 
 ## Isolation strategy
 
