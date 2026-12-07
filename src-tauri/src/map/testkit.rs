@@ -6,8 +6,8 @@
 
 use roadpilot_map_package::{
     Counts, CurveRecord, DEFAULT_SPATIAL_CELL_SIZE, FileEntry, GeometryCounts, LaneDirectionRecord,
-    LaneRecord, LanesRecord, LinkRecord, Manifest, NodeRecord, Quality, RoadRecord, Side,
-    TrafficSideRecord, checksum, write_geometry,
+    LaneRecord, LanesRecord, LinkRecord, Manifest, NodeRecord, Quality, RoadRecord, SCHEMA_MINOR,
+    Side, TrafficSideRecord, checksum, write_geometry,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -26,6 +26,8 @@ pub struct Road {
     pub bend: Option<(f64, f64)>,
     pub curve_unavailable: bool,
     pub length_inconsistent: bool,
+    /// Replaces the lanes built from `lane_types`.
+    pub lane_records: Option<Vec<LaneRecord>>,
 }
 
 impl Road {
@@ -38,11 +40,17 @@ impl Road {
             bend: None,
             curve_unavailable: false,
             length_inconsistent: false,
+            lane_records: None,
         }
     }
 
     pub fn lanes(mut self, types: &[&str]) -> Self {
         self.lane_types = types.iter().map(|t| (*t).to_owned()).collect();
+        self
+    }
+
+    pub fn lane_records(mut self, lanes: Vec<LaneRecord>) -> Self {
+        self.lane_records = Some(lanes);
         self
     }
 
@@ -107,6 +115,7 @@ pub struct TestPackage {
     game: String,
     roads: Vec<Road>,
     schema_major: u32,
+    schema_minor: Option<u32>,
     without_footer: bool,
 }
 
@@ -137,6 +146,7 @@ impl TestPackage {
             game: game.to_owned(),
             roads: Vec::new(),
             schema_major: 1,
+            schema_minor: None,
             without_footer: false,
         }
     }
@@ -153,6 +163,12 @@ impl TestPackage {
 
     pub fn schema_major(mut self, major: u32) -> Self {
         self.schema_major = major;
+        self
+    }
+
+    /// Sets the minor version of the manifest and the geometry header.
+    pub fn schema_minor(mut self, minor: u32) -> Self {
+        self.schema_minor = Some(minor);
         self
     }
 
@@ -177,6 +193,7 @@ impl TestPackage {
         let mut by_pos: BTreeMap<(i64, i64), u64> = BTreeMap::new();
         let mut roads = Vec::new();
         let mut lanes = 0u64;
+        let mut has_centres = false;
         for r in &self.roads {
             let (dx, dz) = (r.to.0 - r.from.0, r.to.1 - r.from.1);
             let chord = dx.hypot(dz);
@@ -217,8 +234,11 @@ impl TestPackage {
                     direction: Some(LaneDirectionRecord::Forward),
                     offset: None,
                     geometry: Quality::Unavailable,
+                    center: None,
                 })
                 .collect();
+            let items = r.lane_records.clone().unwrap_or(items);
+            has_centres |= items.iter().any(|l| l.center.is_some());
             lanes += items.len() as u64;
             roads.push(RoadRecord {
                 id: r.id,
@@ -255,11 +275,20 @@ impl TestPackage {
             let cut = bytes[..end].iter().rposition(|b| *b == b'\n').unwrap() + 1;
             bytes.truncate(cut);
         }
+        if let Some(minor) = self.schema_minor {
+            // The header is the first line; the writer always names its own version.
+            let text = String::from_utf8(bytes).unwrap();
+            let (header, rest) = text.split_once('\n').unwrap();
+            let current = format!("\"minor\":{SCHEMA_MINOR}");
+            assert!(header.contains(&current));
+            let header = header.replacen(&current, &format!("\"minor\":{minor}"), 1);
+            bytes = format!("{header}\n{rest}").into_bytes();
+        }
         std::fs::write(dir.join("geometry.jsonl"), &bytes).unwrap();
 
         let manifest = Manifest {
             schema_major: 1,
-            schema_minor: 0,
+            schema_minor: self.schema_minor.unwrap_or(0),
             content_revision: 1,
             generator_name: "roadpilot-test".into(),
             generator_version: "0".into(),
@@ -277,13 +306,18 @@ impl TestPackage {
             curve_model: "hermite_stored_length".into(),
             length_tolerance: 0.001,
             spatial_cell_size: DEFAULT_SPATIAL_CELL_SIZE,
+            lane_position: if has_centres {
+                Quality::Estimated
+            } else {
+                Quality::Unavailable
+            },
             limitations: vec!["road_curve_is_estimated".into()],
             files: vec![FileEntry {
                 name: "geometry.jsonl".into(),
                 role: "geometry".into(),
                 format: "roadpilot-map-geometry".into(),
                 schema_major: 1,
-                schema_minor: 0,
+                schema_minor: self.schema_minor.unwrap_or(0),
                 bytes: bytes.len() as u64,
                 checksum: checksum(&bytes),
             }],

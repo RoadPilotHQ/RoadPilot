@@ -6,7 +6,7 @@ Given a recorded American Truck Simulator drive and a RoadPilot-Map package, Roa
 
 - ATS only. ETS2 is not supported and nothing about it has been verified.
 - Open road only.
-- No lane localization.
+- No lane assignment. Since R2.1 the lanes of a road and the signed offset from their estimated centres are available ([below](#lanes-and-signed-offsets-phase-r21)); no lane is chosen.
 - No junction localization.
 - No independent ground truth. The evaluation labels were read from the same map the matcher uses.
 - No connection to vehicle control. R1 does not enable autonomous driving.
@@ -27,21 +27,23 @@ flowchart LR
     CAND --> TRACK["tracker"]
     INDEX --> TRACK
     TRACK --> RESULT["result"]
+    PKG --> LANES["lane_table"]
+    CAND --> LANES
     RESULT --> EVAL["evaluate"]
     LABELS["Reference labels"] --> EVAL
 ```
 
-Dependencies added: `roadpilot-map-geometry` and `roadpilot-map-model`, at the same RoadPilot-Map revision as `roadpilot-map-package`. No third-party dependency, no schema change.
+Dependencies added: `roadpilot-map-geometry` and `roadpilot-map-model`, at the same RoadPilot-Map revision as `roadpilot-map-package`. No third-party dependency. R2.1 moved all three to revision `c0d3f8919a68a03ae085ae6108d8729c6fad2b94` (map package schema 1.2, see below).
 
 ## Coordinates and units
 
-| Quantity | Convention | Source |
-|---|---|---|
-| World axes | X east, Y up, Z south | telemetry protocol, map package format |
-| Distance | map world units; about one metre, not formally confirmed | [ADR-002](architecture/ADR-002-coordinate-system.md) |
-| Node position | stored integers divided by 256 | map package format |
-| Heading | fraction of a turn, counterclockwise from north (-Z) | telemetry protocol |
-| Speed | m/s, negative when reversing | telemetry protocol |
+| Quantity      | Convention                                               | Source                                               |
+| ------------- | -------------------------------------------------------- | ---------------------------------------------------- |
+| World axes    | X east, Y up, Z south                                    | telemetry protocol, map package format               |
+| Distance      | map world units; about one metre, not formally confirmed | [ADR-002](architecture/ADR-002-coordinate-system.md) |
+| Node position | stored integers divided by 256                           | map package format                                   |
+| Heading       | fraction of a turn, counterclockwise from north (-Z)     | telemetry protocol                                   |
+| Speed         | m/s, negative when reversing                             | telemetry protocol                                   |
 
 ## Road geometry index
 
@@ -58,12 +60,12 @@ The package function `RoadCurve::project` refines only around interior samples o
 
 For one position, a road is a candidate if all of these hold:
 
-| Limit (config key) | Default | Meaning |
-|---|---|---|
-| `candidateRadius` | 25 | lateral distance; divided road items put the truck 11 to 17 units beside their curve |
-| `headingGateDeg` | 30 | angle between the truck's axis, either way round, and the road tangent |
-| `heightGate` | 4 | height difference |
-| `endOverrun` | 3 | distance past an end of the curve |
+| Limit (config key) | Default | Meaning                                                                              |
+| ------------------ | ------- | ------------------------------------------------------------------------------------ |
+| `candidateRadius`  | 25      | lateral distance; divided road items put the truck 11 to 17 units beside their curve |
+| `headingGateDeg`   | 30      | angle between the truck's axis, either way round, and the road tangent               |
+| `heightGate`       | 4       | height difference                                                                    |
+| `endOverrun`       | 3       | distance past an end of the curve                                                    |
 
 Candidates are ranked by lateral distance plus overrun. The ranking only decides whether candidates can be separated. Lane data never excludes or ranks a road.
 
@@ -93,15 +95,15 @@ The direction is relative to the stored road direction: `along_road`, `against_r
 
 There is no confidence percentage. Only `matched` states that the truck is on a road.
 
-| State | Meaning | Road in the result |
-|---|---|---|
-| `unavailable` | no usable input and no earlier match | none |
-| `no_candidate` | usable input, no road within the limits, no earlier match | none |
-| `ambiguous` | several candidates that cannot be separated | list in `alternatives` only |
-| `weak_match` | one candidate, evidence not sufficient | `candidate` |
-| `matched` | one candidate, confirmed | `road` |
-| `degraded` | there was a match; input or candidates are missing now | `lastMatched`, with age and distance, as history |
-| `recovery` | re-acquiring after `degraded`, a break or a contradiction | `candidate`; `lastMatched` as history |
+| State          | Meaning                                                   | Road in the result                               |
+| -------------- | --------------------------------------------------------- | ------------------------------------------------ |
+| `unavailable`  | no usable input and no earlier match                      | none                                             |
+| `no_candidate` | usable input, no road within the limits, no earlier match | none                                             |
+| `ambiguous`    | several candidates that cannot be separated               | list in `alternatives` only                      |
+| `weak_match`   | one candidate, evidence not sufficient                    | `candidate`                                      |
+| `matched`      | one candidate, confirmed                                  | `road`                                           |
+| `degraded`     | there was a match; input or candidates are missing now    | `lastMatched`, with age and distance, as history |
+| `recovery`     | re-acquiring after `degraded`, a break or a contradiction | `candidate`; `lastMatched` as history            |
 
 A single candidate becomes `matched` only if all of these hold:
 
@@ -137,15 +139,15 @@ An all-zero placement counts as `invalid_position`, although the wire validation
 
 One result per frame record (`result::LocalizationResult`), written as one JSON line:
 
-| Field | Content |
-|---|---|
-| `session`, `sequence`, `simTimeUs`, `receivedUs` | identity and time of the frame |
-| `state` | see above |
-| `road` / `candidate` | `roadId`, `startNode`, `endNode`, projected `position`, curve parameter `t`, `lateralDistance`, `overshoot`, `headingDifferenceDeg`, `heightDifference`, `direction`, `topology`, `laneEvidence`, `curveLengthConsistent` |
-| `reason` | why the state is not `matched` |
-| `candidateCount`, `alternatives` | all other candidates, best first |
-| `evidence` | `ageUs`, `motion` (`consistent`, `jump`, `unknown`), `confirmedDistance` |
-| `lastMatched` | history for non-`matched` results |
+| Field                                            | Content                                                                                                                                                                                                                   |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session`, `sequence`, `simTimeUs`, `receivedUs` | identity and time of the frame                                                                                                                                                                                            |
+| `state`                                          | see above                                                                                                                                                                                                                 |
+| `road` / `candidate`                             | `roadId`, `startNode`, `endNode`, projected `position`, curve parameter `t`, `lateralDistance`, `overshoot`, `headingDifferenceDeg`, `heightDifference`, `direction`, `topology`, `laneEvidence`, `curveLengthConsistent` |
+| `reason`                                         | why the state is not `matched`                                                                                                                                                                                            |
+| `candidateCount`, `alternatives`                 | all other candidates, best first                                                                                                                                                                                          |
+| `evidence`                                       | `ageUs`, `motion` (`consistent`, `jump`, `unknown`), `confirmedDistance`                                                                                                                                                  |
+| `lastMatched`                                    | history for non-`matched` results                                                                                                                                                                                         |
 
 The map's `contentId` and the configuration are in `summary.json` of the run.
 
@@ -206,13 +208,13 @@ Counts are per frame record, so they are weighted by time.
 - No train and evaluation split exists. The defaults come from a feasibility analysis that had measured these same recordings, and one tracking rule was added after the first run (below). The data is too small and too uniform for a meaningful split.
 - On open road the labels name the road under the track, which comes from the same geometry the matcher projects onto. Agreement there is close to circular; it would not reveal an error in the map.
 
-| Group | Frames | `matched`: expected / wrong / none expected | `weak_match` | `recovery` | `degraded` | `no_candidate` | `unavailable` |
-|---|---|---|---|---|---|---|---|
-| Open road | 16,085 | 12,704 / 0 / 0 | 3,381 | 0 | 0 | 0 | 0 |
-| Junction adjacent | 6,362 | 1,670 / 0 / 143 | 683 | 580 | 1,488 | 1,798 | 0 |
-| Uncertain reference | 134 | 0 | 0 | 0 | 0 | 134 | 0 |
-| Unlabelled (all paused) | 6,639 | 0 | 0 | 0 | 3,201 | 0 | 3,438 |
-| All | 29,220 | 14,374 / 0 / 143 | 4,064 | 580 | 4,689 | 1,932 | 3,438 |
+| Group                   | Frames | `matched`: expected / wrong / none expected | `weak_match` | `recovery` | `degraded` | `no_candidate` | `unavailable` |
+| ----------------------- | ------ | ------------------------------------------- | ------------ | ---------- | ---------- | -------------- | ------------- |
+| Open road               | 16,085 | 12,704 / 0 / 0                              | 3,381        | 0          | 0          | 0              | 0             |
+| Junction adjacent       | 6,362  | 1,670 / 0 / 143                             | 683          | 580        | 1,488      | 1,798          | 0             |
+| Uncertain reference     | 134    | 0                                           | 0            | 0          | 0          | 134            | 0             |
+| Unlabelled (all paused) | 6,639  | 0                                           | 0            | 0          | 3,201      | 0              | 3,438         |
+| All                     | 29,220 | 14,374 / 0 / 143                            | 4,064        | 580        | 4,689      | 1,932          | 3,438         |
 
 - **`matched` where no road was expected (143 frames):** 94 within 3 units past a road end (`endOverrun`), 38 within a frame or two of a label limit, and **11 a real false match**: inside a junction, a ramp 17 to 19 units beside the truck. It was left as it is.
 - `weak_match` and `recovery` never named a wrong road; they named a road where none was expected in 83 and 250 frames.
@@ -225,9 +227,55 @@ Counts are per frame record, so they are weighted by time.
 
 **First run, before the rule on unreachable roads:** 14,255 expected, 259 none expected, 1 unconnected change, 201 `ambiguous`. In a junction gap the tracker had matched the opposite carriageway, 17 units away and unreachable, and then treated the correct next road as unreachable. Tracking rule 5 fixes this; two synthetic tests reproduce it.
 
+## Lanes and signed offsets (phase R2.1)
+
+**No lane assignment is implemented.** R2.1 only makes the package's lane data and a distance to each lane centre available. Nothing selects, ranks, scores or tracks a lane, R1 does not use any of it, and the running application does not either.
+
+### Package data
+
+RoadPilot reads map packages with RoadPilot-Map revision `c0d3f8919a68a03ae085ae6108d8729c6fad2b94`. Its reader accepts schema 1.0, 1.1 and 1.2. Schema 1.2 adds per lane an optional `center_offset` and `center_offset_template_checked`; how they are derived is described in RoadPilot-Map `docs/formats/scs-lane-model.md`. RoadPilot does not repeat or reinterpret that derivation.
+
+| Value                            | Meaning                                                                                                                                                                             |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `center_offset`                  | position of the lane centre across the road, from the road curve, positive to the right of the **stored** road direction. It is independent of the lane's side and travel direction |
+| missing `center_offset`          | the position of the lane is unknown. It is never zero, and nothing is filled in                                                                                                     |
+| `geometry: estimated`            | the centre is derived from game data and has not been measured in the game                                                                                                          |
+| `center_offset_template_checked` | the road template gave the same position. `false` means the template could not be read. It is provenance, **not** a confidence score                                                |
+| `width`                          | always `null`. No width or lane spacing is assumed or derived                                                                                                                       |
+
+Lane centres exist for ATS packages only and for part of the road looks. ATS is the only game this phase was checked with. That a lane has a centre says nothing about how accurate it is.
+
+### Lane table
+
+`lane_table::LaneTable` is built from the records of a package and holds no geometry.
+
+- Every road of the package is in it, in order of its UID, including roads without a curve.
+- A road has either all its lanes in package order or the package's reason why they are unresolved.
+- A lane keeps road UID, side, index, travel direction (also when unknown), geometry quality and the centre with its template check, all unchanged. Lanes without a centre stay listed.
+
+### Signed offset
+
+`LaneTable::offsets` takes an R1 candidate and the truck position and returns one value per lane of that road:
+
+1. The candidate gives the closest point `P` of the road curve and the horizontal unit tangent `(tx, tz)` there, from start to end node.
+2. The position across the road is `a = (z - Pz) * tx - (x - Px) * tz`, the distance along the right-hand direction `(-tz, tx)`.
+3. The offset of a lane is `a - center_offset`.
+
+**Positive: the truck is to the right of the lane centre, seen along the stored road direction. Negative: to the left.** The truck's heading and direction of travel do not change the sign. For a truck driving against the stored direction, its own right is the negative side.
+
+The offset is unavailable if the lane has no centre, if the position is past an end of the road curve (the centre applies only along its road item), or if the tangent or a value is not usable. It is measured from the truck's reference point, across the **estimated** road curve, so it carries the errors of both estimates.
+
+### Verification of 2026-12-07
+
+- Synthetic tests (`lane_table`): sides, lane counts and spacings, sign, both travel directions, reversed road orientation, left and right curves, missing centres, unresolved roads, road ends, repeated construction, and packages of schema 1.0, 1.1 and 1.2.
+- Local ATS packages of schema 1.0, 1.1 and 1.2 keep every road and lane in the table; the 1.2 package has a centre for 462,638 of 470,073 lanes. The test is `a_real_package_keeps_every_lane` (ignored by default).
+- **R1 is unchanged:** the replay of the ten recordings above with the new dependency gives result files and a summary byte-identical to those of commit `5664e3e` (same package and labels, same revision label). With a schema 1.2 package of the same game the ten result files are byte-identical too.
+- No offset has been compared with an independent measurement of where the truck was. **No lane-level accuracy is claimed.**
+
 ## Known limitations
 
 - Everything listed at the top of this document.
+- Lane offsets: estimated centres only, none validated in the game; no widths or boundaries; nothing about transitions between road items, lane drops, merges or junctions. Left-hand traffic and ETS2 have no lane centres.
 - The labels have the weaknesses stated above.
 - Stale telemetry, position jumps, missing samples, ambiguity, reversing and left-hand traffic do not occur in the evaluated recordings; the first five are tested synthetically, left-hand traffic not at all.
 - In and near junctions there is no geometry: expect `degraded`, `recovery` or `no_candidate`, and occasional false matches onto a neighbouring road.

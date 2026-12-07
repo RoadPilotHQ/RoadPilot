@@ -360,6 +360,7 @@ mod tests {
                     direction: None,
                     offset: None,
                     geometry: Quality::Unavailable,
+                    center: None,
                 })
                 .collect(),
         )

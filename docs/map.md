@@ -22,7 +22,7 @@ A package is derived from the user's game files and marked `local_use_only`. Kee
 `src-tauri/Cargo.toml` pins the package reader:
 
 ```toml
-roadpilot-map-package = { git = "https://github.com/RoadPilotHQ/RoadPilot-Map.git", rev = "77e60941c00ed156c1526f891b10c443a46af0fd" }
+roadpilot-map-package = { git = "https://github.com/RoadPilotHQ/RoadPilot-Map.git", rev = "c0d3f8919a68a03ae085ae6108d8729c6fad2b94" }
 ```
 
 It brings only `roadpilot-map-model` from the same repository, no third-party crate. RoadPilot reads packages exactly as specified in RoadPilot-Map `docs/formats/map-package.md` (schema 1) and never writes them.

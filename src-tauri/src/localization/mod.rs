@@ -5,7 +5,8 @@
 //! direction it travels, and how reliable that is. The states and rules are described in
 //! `docs/localization.md`.
 //!
-//! Scope: ATS, open road, road items. No lanes, no junction interiors, no ETS2, no route.
+//! Scope: ATS, open road, road items. No lane assignment, no junction interiors, no ETS2, no
+//! route.
 //! The road curves of a package are estimates, so nothing here may be used for steering.
 //!
 //! Offline only: the module reads a package and recording files. It has no connection to the
@@ -13,6 +14,7 @@
 //!
 //! * [`sample`]: one telemetry frame, validated.
 //! * [`index`]: road curves, spatial lookup and road connectivity.
+//! * [`lane_table`]: the lanes of each road and the signed offset from their centres (R2.1).
 //! * [`candidates`]: which roads a position can be on.
 //! * [`tracker`]: temporal continuity and the uncertainty state.
 //! * [`replay`]: reads recordings and runs the tracker over them.
@@ -22,6 +24,7 @@ pub mod candidates;
 pub mod config;
 pub mod evaluate;
 pub mod index;
+pub mod lane_table;
 pub mod replay;
 pub mod result;
 pub mod sample;
@@ -38,6 +41,7 @@ mod isolation {
         ("config", include_str!("config.rs")),
         ("evaluate", include_str!("evaluate.rs")),
         ("index", include_str!("index.rs")),
+        ("lane_table", include_str!("lane_table.rs")),
         ("mod", include_str!("mod.rs")),
         ("replay", include_str!("replay.rs")),
         ("result", include_str!("result.rs")),

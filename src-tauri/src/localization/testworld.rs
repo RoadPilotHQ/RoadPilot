@@ -68,10 +68,17 @@ impl World {
                 direction: Some(LaneDirectionRecord::Forward),
                 offset: None,
                 geometry: Quality::Unavailable,
+                center: None,
             }]),
             // The index rebuilds the curve from the nodes and does not read this.
             curve: CurveRecord::Unavailable("test".into()),
         });
+    }
+
+    /// Replaces the lanes of road `id`.
+    pub fn set_lanes(&mut self, id: u64, lanes: LanesRecord) {
+        let road = self.roads.iter_mut().find(|r| r.id == id).unwrap();
+        road.lanes = lanes;
     }
 
     fn segment(&mut self, id: u64, from: (f64, f64, f64), to: (f64, f64, f64)) {
@@ -128,6 +135,7 @@ impl World {
             roads: self.roads.clone(),
             junctions: self.junctions.clone(),
             connections: Vec::new(),
+            prefab_models: Vec::new(),
             ignored_records: 0,
         }
     }
