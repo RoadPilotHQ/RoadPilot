@@ -6,16 +6,28 @@ The question to answer: **does RoadPilot assign the lane the truck is really in?
 
 The label format, the metrics and the tool are described in [lane-evaluation.md](lane-evaluation.md).
 
+## Roles
+
+| Who             | Does                                                                                                          |
+| --------------- | ------------------------------------------------------------------------------------------------------------- |
+| Claude          | initial visual labelling from the screen recordings, and re-examination of disagreements                      |
+| User            | reviews the intervals on the review list against the video, decides agree or disagree, supplies timing values |
+| Evaluation tool | afterwards compares the frozen labels with the RoadPilot outputs                                              |
+
+Claude's labels are **initial visual labels**, not independently verified ground truth. The user's review is quality control of a sample. It is not a second labelling of every interval, and the reviewer sees the label being judged.
+
 ## Four things that stay separate
 
 | What                         | Made from                            | Who may see it before the labels are frozen |
 | ---------------------------- | ------------------------------------ | ------------------------------------------- |
-| 1. Visual ground truth       | the screen recording, by a person    | the labeller                                |
-| 2. Telemetry and R1 output   | the telemetry recording and the map  | only `--markers` output (timing, no map)    |
-| 3. Lane assigner predictions | R1 output and the map's lane centres | nobody who labels                           |
+| 1. Visual labels             | the screen recording                 | the labelling session and the user          |
+| 2. Telemetry and R1 output   | the telemetry recording and the map  | only `--markers` output, and only the user  |
+| 3. Lane assigner predictions | R1 output and the map's lane centres | nobody who labels or reviews                |
 | 4. Evaluation results        | `evaluate_lanes`, from 1 and 3       | produced after 1 is frozen                  |
 
-The labeller never uses the map package, `localize_replay` output, evaluation reports or the in-game route advisor and GPS map. An AI assistant that has worked with the map or the results must not write labels.
+The labelling session receives only the screen recordings, the labelling instructions and the label template (with the frame and label scripts). It must not access RoadPilot predictions, telemetry, map packages or LaneTable data, and the in-game route advisor and GPS map are hidden in the recording. An AI session that has worked with the map or the results must not write labels: each labelling session is new, started in a separate review folder outside the repository, one session per drive. This separation rests on the instructions given to the session; it is not technically enforced.
+
+The user reviews without looking at any RoadPilot prediction.
 
 ## Equipment and software
 
@@ -23,6 +35,8 @@ The labeller never uses the map package, `localize_replay` output, evaluation re
 - RoadPilot built from a noted commit: `npm run tauri -- build --no-bundle` gives `src-tauri\target\release\roadpilot.exe`.
 - A screen recorder with a **constant** frame rate, for example OBS Studio: 60 fps, MKV container.
 - A video player with single-frame stepping that shows the position to at least a tenth of a second, for example mpv or VLC.
+- ffmpeg and ffprobe, to extract still frames for the labelling session and to read video lengths.
+- The review folder with the labelling instructions, the frame script and the label script. It is local and **not part of this repository**.
 - Rust toolchain and this repository for the evaluation.
 - An ATS map package of schema 1.2, built from the game version that is driven (RoadPilot-Map, `build-package`).
 - Disk space: telemetry takes about 10 MB per minute (measured on existing recordings). Check the video size with a one-minute trial.
@@ -33,7 +47,7 @@ No further software is needed. The Input SDK plugin is not used.
 
 | Drive | Split       | Content                                                               | Length    |
 | ----- | ----------- | --------------------------------------------------------------------- | --------- |
-| P     | not used    | trial: camera, sync markers, timing check                             | 5 min     |
+| P     | not used    | trial: camera, sync markers, timing check, labelling quality          | 5 min     |
 | C1    | calibration | freeway with 2 and 3 lanes per direction, lane changes, curves        | 15–20 min |
 | C2    | calibration | two-sided roads, 2 lanes per direction, junction approaches and exits | 15 min    |
 | E1    | evaluation  | **other** freeway with 3 and, where available, 4 lanes; lane changes  | 20 min    |
@@ -120,11 +134,13 @@ cargo run --release --example evaluate_lanes -- --markers <drive.jsonl>
 
 It reads only the recording and prints its checksum, its completeness and every pause change with `atS` (first frame in the new state) and `previousFrameS`. The game changed state between the two.
 
-3. In the video, step to the first frame that shows the pause menu (or no longer shows it) and note the position `v`.
+3. The video position `v` of each event is the first frame that shows the pause menu (or no longer shows it). The labelling session notes these positions in `<drive>.markers.txt`; the user checks them in the video.
 4. For each event, `offset = atS - v`.
 5. `labelClockOffsetS` is the median of the six offsets. Write down all six and their **spread** (largest minus smallest), and the difference between the start and end offsets (drift).
 
-If the spread is above 0.5 s, find the cause before labelling; if it cannot be explained, discard the drive. 0.5 s is a rule of this plan, not a measured accuracy.
+The offsets are computed by the user and are never given to a labelling session.
+
+If the spread is above 0.5 s, find the cause before the drive is evaluated; if it cannot be explained, discard the drive. A drive with a spread above 1 s is not used, because the guard time of the labels is fixed at 1 s before the spread is known. Both limits are rules of this plan, not measured accuracy.
 
 ### Gaps and duplicates
 
@@ -140,31 +156,64 @@ The delay between the picture changing and the plugin reporting the pause has no
 
 ## Labelling procedure
 
-1. Copy the [template](templates/lane-labels.template.json). Set `madeWithoutMapOrMatcher` to `true` only if it is true.
-2. Watch the whole video and label by time ranges (format in [lane-evaluation.md](lane-evaluation.md#label-format)).
-3. **Lane count:** all marked travel lanes of your own direction, between the centre line or median and the right edge line. Shoulders do not count. Marked turn or acceleration lanes count. If you cannot tell, use `uncertain`.
+Label format: [lane-evaluation.md](lane-evaluation.md#label-format), starting from the [template](templates/lane-labels.template.json). `madeWithoutMapOrMatcher` is `true` only if it is true.
+
+### Initial visual labelling (Claude)
+
+1. The session cannot play video. It looks at still frames named by their video position: one per second as an overview, ten per second around changes. Boundaries come from the detailed frames.
+2. It works in manageable segments without gaps, and records which stretches it has actually looked at. If its capacity is not enough, it stops and asks for a smaller segment. Time not looked at is reported as not reviewed.
+3. **Lane count:** all marked travel lanes of your own direction, between the centre line or median and the right edge line. Shoulders do not count. Marked turn or acceleration lanes count.
 4. **Lane change:** from the first wheel touching the marking until all wheels are inside the new lane.
-5. **Guard time:** end an `in_lane` range at least _G_ before a lane change and start the next at least _G_ after it, with _G_ = 1 s or the sync spread, whichever is larger. The same around every other change of label. The unlabelled time is not scored; the delay to the new lane is still measured.
-6. Never force a lane. `probable` for a lane you believe but cannot see well; `uncertain` if you cannot decide; `excluded` for pauses, menus and loading.
-7. **Review:** at least a day later, or by a second person, label about one tenth of each video again without looking at the first labels. Where they differ, set `uncertain` and note it.
-8. **Freeze:** note `Get-FileHash <labels.json>` before any run that includes that drive. A label changed after a result was seen is listed in the report with its reason.
+5. **Guard time:** at least 1 s stays unlabelled between an `in_lane` range and any other label. The unlabelled time is not scored; the delay to the new lane is still measured.
+6. Never force a lane. `probable` for a lane that is believed but cannot be seen well; `uncertain`, with the frame positions in `note`, if it cannot be decided; `excluded` for pauses, menus and loading.
+7. The label file is validated, then a review list (CSV) is generated.
+
+### Own labels of P first (user)
+
+Before opening Claude's labels or the review list of P, the user labels a few minutes of P alone, from the video. Comparing the two shows how well the visual labelling works with this camera. Write down the compared time and the differences, and decide before the other drives are labelled whether this method is used.
+
+### Review sample
+
+The label script chooses the intervals, so that neither labeller nor reviewer picks them:
+
+- **P:** all intervals.
+- **Later drives:** all `uncertain` intervals, and about one tenth of each of three groups of the others: lane changes; road transitions and junctions (`road_transition`, `junction_approach`, `junction`, `junction_exit`); all other intervals. Each group that is not empty gives at least one.
+
+Time without a label is not part of the sample.
+
+### Review and disagreements
+
+1. The user watches each listed interval and enters `agree` or `disagree` in the CSV.
+2. Claude re-examines every disagreement in the video and writes the outcome in `resolution`. If the picture does not settle it, the label becomes `uncertain`.
+3. A label is never changed without a recorded disagreement, and never to agree with RoadPilot.
+
+### Freeze
+
+- When every listed interval has a verdict, the label file is copied to a versioned, write-protected file, and its SHA-256 and that of the video are added to a manifest.
+- A frozen file is never edited. A correction is a new version with a new checksum and a written reason; one made after a result was seen is listed in the report.
+- A report per recording gives duration, reviewed and unreviewed time, interval counts, reviewed intervals, disagreements, checksum and validation result.
+- Original videos stay unchanged.
+
+### Combined file for the tool
+
+Only after labelling is complete does the user build the combined evaluation JSON from the frozen files and a separate synchronization metadata file, kept outside the review folder, with `fnv64`, `split`, `authorization` and `labelClockOffsetS` per drive. The frozen files are not changed. P is never included.
 
 ## Calibration, then evaluation
 
 From `src-tauri`; use new output folders.
 
 1. Record all drives. Run `--markers` and discard unusable ones.
-2. Label C1 and C2. Evaluate them:
+2. Label, review and freeze all drives (C1, C2, E1 to E3). No lane output of any of them has been produced or looked at before this point.
+3. Build the calibration file (C1 and C2 only) and evaluate it:
 
 ```powershell
 cargo run --release --example evaluate_lanes -- --package <package> --labels <calibration.json> `
     --out <new folder> --revision <commit> <C1.jsonl> <C2.jsonl>
 ```
 
-3. Change limits only now, if at all, with `--lane-config <file>`. Save the final values (the `laneConfig` object of the report) to `lane-config.json` and note its hash. Keeping the defaults is a valid outcome.
-4. Write down the acceptance criteria (below).
-5. Label E1 to E3 and freeze the labels. No lane output of these drives has been produced or looked at before this point.
-6. One final run, with calibration and evaluation drives in one label file so that shared roads are excluded:
+4. Change limits only now, if at all, with `--lane-config <file>`. Save the final values (the `laneConfig` object of the report) to `lane-config.json` and note its hash. Keeping the defaults is a valid outcome.
+5. Write down the acceptance criteria (below).
+6. Build the file with all drives, then one final run, so that shared roads are excluded:
 
 ```powershell
 cargo run --release --example evaluate_lanes -- --package <package> --labels <all.json> `
@@ -178,6 +227,7 @@ cargo run --release --example evaluate_lanes -- --package <package> --labels <al
 
 - Main criterion: **no wrong assignment** among certain open-road frames of the evaluation drives (`evaluation.openRoad.assignedWrong` = 0), with a non-zero number of comparable assigned frames in each of A1 and A2.
 - Reported without a threshold: coverage, frames not comparable and why, results by section, lane count, spacing and road type, lane change behaviour, stability, off-lane behaviour.
+- The comparison is against Claude's initial visual labels after sample review. State the number of reviewed intervals and disagreements, and the result of the comparison on P, beside every result.
 - Zero wrong frames in these drives would describe these drives. It would not prove an accuracy for other roads, trucks or game versions, and would not permit any use for control.
 
 ## Recording-session checklist
@@ -192,6 +242,7 @@ Before the session:
 - [ ] Split table filled with the intended roads.
 - [ ] Recorder: constant 60 fps, MKV, game picture only; no microphone or personal windows in the picture.
 - [ ] Game: chase camera, route advisor and GPS map hidden, stable frame rate of at least 30 fps.
+- [ ] SHA-256 of the labelling instructions and scripts noted, as they are not versioned here.
 - [ ] Trial drive P passed `--markers` (complete, valid timing, six pause changes) and the lanes are readable in its video.
 
 For every drive:
@@ -213,7 +264,9 @@ After the session:
 
 ## Known limitations
 
-- One person as driver and labeller is not blind to their own driving. The labels still come from the video alone.
+- How well Claude reads the lane from a chase camera has not been established. P is the only direct comparison with unprompted human labels, and it is short.
+- Most intervals of the later drives are not reviewed by a person, and the reviewer sees the label being judged.
+- A user who drove and reviews is not blind to their own driving.
 - Lane numbering of a prediction relies on the package's lane directions and R1's travel direction.
 - A model with another number of lanes than seen on screen gives `lane_count_differs_from_label`, not a wrong lane. Read `correctOfAssigned` and the not-comparable counts beside `correctOfComparable`.
 - A wrong road from R1 is not separated from a wrong lane.
