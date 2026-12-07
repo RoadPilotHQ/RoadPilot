@@ -11,6 +11,11 @@ rust-version = "1.90"
 name = "roadpilot_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# Its tests check what the replay tool writes into summary.json.
+[[example]]
+name = "localize_replay"
+test = true
+
 [build-dependencies]
 tauri-build = { version = "2.7.4", features = [] }
 

@@ -16,9 +16,9 @@ use roadpilot_lib::localization::evaluate::{Evaluator, Reference};
 use roadpilot_lib::localization::index::RoadIndex;
 use roadpilot_lib::localization::lane_assigner::LaneAssigner;
 use roadpilot_lib::localization::lane_table::LaneTable;
-use roadpilot_lib::localization::replay;
+use roadpilot_lib::localization::replay::{self, ReadCounts};
 use roadpilot_map_package::{MapPackage, checksum_reader};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, BufWriter, Write};
@@ -90,6 +90,34 @@ fn create(path: &Path) -> Result<BufWriter<File>, String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Size in bytes and 64-bit FNV-1a checksum of a recording.
+struct Fingerprint {
+    bytes: u64,
+    fnv64: u64,
+}
+
+fn fingerprint(path: &Path) -> Result<Fingerprint, String> {
+    // `checksum_reader` returns the checksum first, then the byte count.
+    let (fnv64, bytes) = checksum_reader(open(path)?).map_err(|e| e.to_string())?;
+    Ok(Fingerprint { bytes, fnv64 })
+}
+
+/// The entry of one recording in `summary.json`.
+fn recording_entry(
+    name: &str,
+    file: &Fingerprint,
+    read: ReadCounts,
+    states: &BTreeMap<&'static str, u64>,
+) -> Value {
+    json!({
+        "recording": name,
+        "bytes": file.bytes,
+        "fnv64": format!("{:016x}", file.fnv64),
+        "read": read,
+        "states": states,
+    })
+}
+
 fn main() -> Result<(), String> {
     let args = args()?;
     let io = |e: std::io::Error| e.to_string();
@@ -135,7 +163,7 @@ fn main() -> Result<(), String> {
             .ok_or("a recording has no file name")?
             .to_string_lossy()
             .into_owned();
-        let (bytes, checksum) = checksum_reader(open(path)?).map_err(io)?;
+        let file = fingerprint(path)?;
         let mut writer = create(&args.out.join(format!("{name}.results.jsonl")))?;
         let mut states: BTreeMap<&'static str, u64> = BTreeMap::new();
         let mut previous: Option<[f64; 3]> = None;
@@ -188,13 +216,7 @@ fn main() -> Result<(), String> {
             println!("{name} lanes: {states:?}");
             lane_recordings.push(json!({ "recording": name, "states": states }));
         }
-        recordings.push(json!({
-            "recording": name,
-            "bytes": bytes,
-            "fnv64": format!("{checksum:016x}"),
-            "read": counts,
-            "states": states,
-        }));
+        recordings.push(recording_entry(&name, &file, counts, &states));
     }
 
     let summary = json!({
@@ -227,4 +249,89 @@ fn main() -> Result<(), String> {
     let mut writer = create(&args.out.join("summary.json"))?;
     serde_json::to_writer_pretty(&mut writer, &summary).map_err(|e| e.to_string())?;
     writer.flush().map_err(io)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file of this test run, removed again when dropped.
+    struct TempFile(PathBuf);
+
+    impl TempFile {
+        fn new(name: &str, content: &[u8]) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "roadpilot-localize-replay-{}-{name}",
+                std::process::id()
+            ));
+            std::fs::write(&path, content).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn entry(path: &Path) -> Value {
+        let read = ReadCounts {
+            frames: 3,
+            invalid_frames: 1,
+            unreadable_lines: 2,
+            other_records: 4,
+        };
+        let states = BTreeMap::from([("matched", 2), ("unavailable", 1)]);
+        recording_entry("drive", &fingerprint(path).unwrap(), read, &states)
+    }
+
+    /// The whole entry, with the published FNV-1a 64 value of "foobar".
+    #[test]
+    fn summary_entry_states_size_and_checksum_in_their_own_fields() {
+        let file = TempFile::new("known", b"foobar");
+        assert_eq!(
+            entry(&file.0),
+            json!({
+                "recording": "drive",
+                "bytes": 6,
+                "fnv64": "85944171f73967e8",
+                "read": {
+                    "frames": 3,
+                    "invalidFrames": 1,
+                    "unreadableLines": 2,
+                    "otherRecords": 4,
+                },
+                "states": { "matched": 2, "unavailable": 1 },
+            })
+        );
+    }
+
+    /// A file longer than one read buffer, against its size on disk and a checksum computed here.
+    #[test]
+    fn summary_entry_matches_the_file_it_describes() {
+        let content: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let file = TempFile::new("long", &content);
+        let expected = content.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, &b| {
+            (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        let entry = entry(&file.0);
+        assert_eq!(entry["bytes"], std::fs::metadata(&file.0).unwrap().len());
+        assert_eq!(entry["fnv64"], format!("{expected:016x}"));
+    }
+
+    #[test]
+    fn an_empty_recording_has_size_zero_and_the_checksum_of_nothing() {
+        let file = TempFile::new("empty", b"");
+        let entry = entry(&file.0);
+        assert_eq!(entry["bytes"], 0);
+        assert_eq!(entry["fnv64"], "cbf29ce484222325");
+    }
+
+    #[test]
+    fn a_missing_recording_is_an_error_that_names_it() {
+        let path = std::env::temp_dir().join("roadpilot-localize-replay-missing/none.jsonl");
+        let error = fingerprint(&path).err().unwrap();
+        assert!(error.starts_with(&path.display().to_string()), "{error}");
+    }
 }

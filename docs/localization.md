@@ -197,7 +197,14 @@ cargo run --release --example localize_replay -- --package <package folder> --ou
 
 The output folder must not exist. It receives `<recording>.results.jsonl` and `summary.json` (content ID, configuration, revision, recording checksums, state counts and, with labels, the evaluation). The same inputs give byte-identical output.
 
-**Known defect in `summary.json`:** the two values per recording are swapped. `bytes` holds the FNV-1a checksum (decimal) and `fnv64` holds the file size (hexadecimal). It is left unchanged so that outputs stay comparable with earlier runs. For checksums use `evaluate_lanes --checksum` ([lane-evaluation.md](lane-evaluation.md#procedure)), which is correct.
+Each recording has an entry in `summary.json` that identifies the file it was made from:
+
+| Field   | Content                                                                   |
+| ------- | ------------------------------------------------------------------------- |
+| `bytes` | size of the recording in bytes, as a number                               |
+| `fnv64` | 64-bit FNV-1a checksum of the whole file, 16 lowercase hexadecimal digits |
+
+`cargo test --example localize_replay` checks both against known values and the file on disk. Summaries written by commit `81bcd85` and earlier have the two values swapped: `bytes` holds the checksum in decimal and `fnv64` the size in hexadecimal. Their other content is not affected.
 
 Recordings, labels, results and map packages are derived from game data and stay local. Do not commit them.
 
