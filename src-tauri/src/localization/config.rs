@@ -107,6 +107,68 @@ impl Config {
     }
 }
 
+/// Limits of the lane assigner, kept apart from [`Config`]. Distances are map world units.
+/// Starting values of the R2 audit; they are **not validated** and are not accuracy limits.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct LaneConfig {
+    /// Share of the spacing within which a lane starts to fit (1.5 for 4.5 spacing).
+    pub inner_fraction: f64,
+    /// Share of the spacing within which an assigned lane is held (1.8 for 4.5 spacing).
+    pub hold_fraction: f64,
+    /// A lane is plausible up to half the spacing plus this (3.25 for 4.5 spacing).
+    pub outer_margin: f64,
+    /// The three limits for a lane without a neighbour.
+    pub isolated_inner: f64,
+    pub isolated_hold: f64,
+    pub isolated_outer: f64,
+    /// Another centre farther away than this is not a neighbouring lane.
+    pub max_neighbour_distance: f64,
+    /// Centres closer together than this are not a usable lane model.
+    pub min_centre_distance: f64,
+    /// How far one lane must fit, in a straight line, before it is assigned.
+    pub confirm_distance: f64,
+}
+
+impl Default for LaneConfig {
+    fn default() -> Self {
+        Self {
+            inner_fraction: 1.0 / 3.0,
+            hold_fraction: 0.4,
+            outer_margin: 1.0,
+            isolated_inner: 1.5,
+            isolated_hold: 1.8,
+            isolated_outer: 3.25,
+            max_neighbour_distance: 6.5,
+            min_centre_distance: 1.0,
+            confirm_distance: 10.0,
+        }
+    }
+}
+
+impl LaneConfig {
+    /// Rejects values under which a lane could be assigned or held past the middle between two
+    /// lanes, or without any distance.
+    pub fn validate(&self) -> Result<(), String> {
+        let ordered = |a: f64, b: f64| a.is_finite() && b.is_finite() && a <= b;
+        let positive = |v: f64| v.is_finite() && v > 0.0;
+        let valid = positive(self.inner_fraction)
+            && ordered(self.inner_fraction, self.hold_fraction)
+            && self.hold_fraction < 0.5
+            && self.outer_margin.is_finite()
+            && self.outer_margin >= 0.0
+            && positive(self.isolated_inner)
+            && ordered(self.isolated_inner, self.isolated_hold)
+            && ordered(self.isolated_hold, self.isolated_outer)
+            && positive(self.min_centre_distance)
+            && ordered(self.min_centre_distance, self.max_neighbour_distance)
+            && positive(self.confirm_distance);
+        valid
+            .then_some(())
+            .ok_or_else(|| "the lane limits are inconsistent".to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +180,22 @@ mod tests {
         assert_eq!(config.candidate_radius, 18.0);
         assert_eq!(config.height_gate, Config::default().height_gate);
         assert!(serde_json::from_str::<Config>(r#"{"candidateRadus": 18}"#).is_err());
+    }
+
+    #[test]
+    fn lane_limits_that_disable_a_safeguard_are_rejected() {
+        LaneConfig::default().validate().unwrap();
+        for json in [
+            r#"{"holdFraction": 0.5}"#,
+            r#"{"innerFraction": 0.45}"#,
+            r#"{"confirmDistance": 0}"#,
+            r#"{"isolatedHold": 1}"#,
+            r#"{"outerMargin": -1}"#,
+        ] {
+            let config: LaneConfig = serde_json::from_str(json).unwrap();
+            assert!(config.validate().is_err(), "{json}");
+        }
+        assert!(serde_json::from_str::<LaneConfig>(r#"{"confirm": 1}"#).is_err());
     }
 
     #[test]

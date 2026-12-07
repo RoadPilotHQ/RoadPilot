@@ -6,7 +6,7 @@ use super::sample::Pose;
 use roadpilot_map_geometry::{CurveProjection, RoadCurve};
 
 /// Overshoot below this counts as "beside the curve", not past one of its ends.
-const ON_CURVE: f64 = 0.05;
+pub(super) const ON_CURVE: f64 = 0.05;
 
 /// Width of one interval of the coarse search in `RoadCurve::project`.
 const END_INTERVAL: f64 = 1.0 / 64.0;

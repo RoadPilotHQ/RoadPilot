@@ -6,7 +6,7 @@ Given a recorded American Truck Simulator drive and a RoadPilot-Map package, Roa
 
 - ATS only. ETS2 is not supported and nothing about it has been verified.
 - Open road only.
-- No lane assignment. Since R2.1 the lanes of a road and the signed offset from their estimated centres are available ([below](#lanes-and-signed-offsets-phase-r21)); no lane is chosen.
+- R1 itself assigns no lane. A separate offline stage does ([lane assignment](#lane-assignment-phase-r22)); its in-game accuracy is not validated.
 - No junction localization.
 - No independent ground truth. The evaluation labels were read from the same map the matcher uses.
 - No connection to vehicle control. R1 does not enable autonomous driving.
@@ -28,7 +28,9 @@ flowchart LR
     INDEX --> TRACK
     TRACK --> RESULT["result"]
     PKG --> LANES["lane_table"]
-    CAND --> LANES
+    LANES --> ASSIGN["lane_assigner"]
+    RESULT --> ASSIGN
+    SAMPLE --> ASSIGN
     RESULT --> EVAL["evaluate"]
     LABELS["Reference labels"] --> EVAL
 ```
@@ -229,7 +231,7 @@ Counts are per frame record, so they are weighted by time.
 
 ## Lanes and signed offsets (phase R2.1)
 
-**No lane assignment is implemented.** R2.1 only makes the package's lane data and a distance to each lane centre available. Nothing selects, ranks, scores or tracks a lane, R1 does not use any of it, and the running application does not either.
+R2.1 makes the package's lane data and a distance to each lane centre available. It selects no lane; that is done by the [lane assigner](#lane-assignment-phase-r22). R1 does not use any of it, and the running application does not either.
 
 ### Package data
 
@@ -272,10 +274,87 @@ The offset is unavailable if the lane has no centre, if the position is past an 
 - **R1 is unchanged:** the replay of the ten recordings above with the new dependency gives result files and a summary byte-identical to those of commit `5664e3e` (same package and labels, same revision label). With a schema 1.2 package of the same game the ten result files are byte-identical too.
 - No offset has been compared with an independent measurement of where the truck was. **No lane-level accuracy is claimed.**
 
+## Lane assignment (phase R2.2)
+
+`lane_assigner::LaneAssigner` states which lane of a road the truck is on. It consumes each frame together with the R1 result for it and never changes R1: it does not search for roads, and only a `matched` result gets a lane statement. It is offline, deterministic and not connected to the application or to vehicle control.
+
+The road index and the lane table must come from the same package; the assigner refuses two different content ids.
+
+### States
+
+| State            | Meaning                                                      | Lanes named                   |
+| ---------------- | ------------------------------------------------------------ | ----------------------------- |
+| `unavailable`    | R1 does not report `matched`                                 | none                          |
+| `no_lane_model`  | a road is matched, but its centres cannot be used            | none                          |
+| `assigned`       | one lane fits and has done so over the confirmation distance | one                           |
+| `between_lanes`  | two lanes are plausible, including during a lane change      | both, in package order        |
+| `off_lane_model` | farther from every centre than the outer limit               | none                          |
+| `confirming`     | one lane is the only plausible one but is not assigned yet   | one, with the distance so far |
+
+`reason` of `unavailable`: `road_not_matched`, `frame_mismatch`. Of `no_lane_model`: `unresolved_lanes`, `centres_missing` (any lane of the road lacks one), `invalid_centres` (not finite, or two closer than `minCentreDistance`), `past_road_end`.
+
+A named lane carries side, index, travel direction, `centerOffset`, `templateChecked` and `offset`, with the meanings and signs of [R2.1](#signed-offset). Lanes are never filtered by travel direction, and heading is not used beyond R1's own gate.
+
+### Limits
+
+The distance to a centre is compared with three limits that scale with the **spacing**: the distance to the nearest other centre of the same road, if that is at most `maxNeighbourDistance`. A lane without such a neighbour (a single lane, or lanes on the two sides of a median) is isolated and gets fixed limits. No lane width is assumed or reported.
+
+| Limit (config key)                                       | Default         | At 4.5 spacing | At 4.0 | Isolated lane |
+| -------------------------------------------------------- | --------------- | -------------- | ------ | ------------- |
+| inner: starts to fit (`innerFraction`, `isolatedInner`)  | spacing / 3     | 1.5            | 1.33   | 1.5           |
+| hold: stays assigned (`holdFraction`, `isolatedHold`)    | spacing x 0.4   | 1.8            | 1.6    | 1.8           |
+| outer: plausible at all (`outerMargin`, `isolatedOuter`) | spacing / 2 + 1 | 3.25           | 3.0    | 3.25          |
+
+Other keys: `confirmDistance` 10, `maxNeighbourDistance` 6.5, `minCentreDistance` 1. All limits include their value.
+
+**These are starting values from the R2 feasibility audit, which had looked at the ten recordings below. They are not validated and are not accuracy limits.** They are in `config::LaneConfig` and can be replaced with `--lane-config`.
+
+### Rules
+
+1. Within the inner limit of exactly one lane: `confirming`, and `assigned` once the truck is at least `confirmDistance` in a straight line from where that fit began. A standing truck is therefore never newly assigned, however its position trembles.
+2. An assigned lane stays assigned up to the hold limit, unless another lane fits. Beyond it the assignment ends at once.
+3. Otherwise: two plausible lanes give `between_lanes` (the two nearest), one gives `confirming` with distance zero, none gives `off_lane_model`.
+4. Any result other than rule 1 or 2 ends the confirmation. A new lane always needs the full distance.
+5. Nothing is carried to another road, even across a shared node, or over any R1 result that is not `matched`. **There is no lane continuity through junctions, ramps, merges or lane drops.**
+6. Past an end of the road curve there is no lane (`no_lane_model`, `past_road_end`).
+
+```mermaid
+stateDiagram-v2
+    [*] --> unavailable
+    unavailable --> confirming: road matched
+    confirming --> assigned: confirm distance
+    assigned --> between_lanes: beyond hold
+    between_lanes --> confirming: one lane fits
+    assigned --> confirming: new road
+    confirming --> off_lane_model: too far
+    assigned --> unavailable: R1 not matched
+```
+
+The diagram shows typical changes; every state can follow every other.
+
+### Running it
+
+From `src-tauri`, add `--lanes` to the replay command of this document, with a package of schema 1.2. It writes `<recording>.lanes.jsonl` and `lanes-summary.json`; the R1 files are the same with and without it.
+
+### What was observed
+
+Behaviour on the ten recordings below with an ATS package of schema 1.2 (`2cf7334886baef8c`), default limits, no limit changed afterwards. **This is not an accuracy measurement:** nothing says which lane the truck was really in, and these recordings were used during development.
+
+| State                                 | Frames of 29,220 |
+| ------------------------------------- | ---------------- |
+| `unavailable` (no R1 match)           | 14,703           |
+| `assigned`                            | 12,755           |
+| `confirming`                          | 1,651            |
+| `no_lane_model` (all `past_road_end`) | 93               |
+| `between_lanes`                       | 10               |
+| `off_lane_model`                      | 8                |
+
+No lane statement lies on a frame that R1 had not matched to the same road, one change of the assigned lane happens within a road, and two runs give identical files. With the older package without lane centres, all 14,517 matched frames are `no_lane_model`.
+
 ## Known limitations
 
 - Everything listed at the top of this document.
-- Lane offsets: estimated centres only, none validated in the game; no widths or boundaries; nothing about transitions between road items, lane drops, merges or junctions. Left-hand traffic and ETS2 have no lane centres.
+- Lane offsets and assignment: estimated centres only, none validated in the game; no widths or boundaries; nothing about transitions between road items, lane drops, merges or junctions. Left-hand traffic and ETS2 have no lane centres.
 - The labels have the weaknesses stated above.
 - Stale telemetry, position jumps, missing samples, ambiguity, reversing and left-hand traffic do not occur in the evaluated recordings; the first five are tested synthetically, left-hand traffic not at all.
 - In and near junctions there is no geometry: expect `degraded`, `recovery` or `no_candidate`, and occasional false matches onto a neighbouring road.

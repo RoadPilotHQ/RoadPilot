@@ -5,7 +5,8 @@
 //! the road curve, positive to the right of the stored road direction. A lane without one has
 //! no known position. No width is known and none is assumed.
 //!
-//! No lane is selected, ranked or tracked here, and R1 does not use this module.
+//! No lane is selected, ranked or tracked here ([`super::lane_assigner`] does that), and R1
+//! does not use this module.
 
 use super::candidates::Candidate;
 use super::index::RoadIndex;
@@ -49,6 +50,8 @@ struct Slot {
 /// All roads of a package and their lanes, including roads the road index has no curve for.
 #[derive(Debug, PartialEq)]
 pub struct LaneTable {
+    /// Content id of the package, as in the road index.
+    pub content_id: u64,
     /// Sorted by road UID.
     roads: Vec<Slot>,
     lanes: Vec<LaneEntry>,
@@ -78,7 +81,7 @@ pub fn signed_lateral(position: [f64; 3], point: [f64; 3], tangent: [f64; 2]) ->
 }
 
 impl LaneTable {
-    pub fn build(data: &GeometryData) -> Self {
+    pub fn build(data: &GeometryData, content_id: u64) -> Self {
         let mut source: Vec<&RoadRecord> = data.roads.iter().collect();
         source.sort_by_key(|r| r.id);
         let mut roads = Vec::with_capacity(source.len());
@@ -106,7 +109,11 @@ impl LaneTable {
                 unresolved,
             });
         }
-        Self { roads, lanes }
+        Self {
+            content_id,
+            roads,
+            lanes,
+        }
     }
 
     pub fn road_count(&self) -> usize {
@@ -140,13 +147,31 @@ impl LaneTable {
         candidate: &Candidate,
         position: [f64; 3],
     ) -> Vec<LaneOffset> {
-        let Some(RoadLanes::Listed(lanes)) = self.road(index.road(candidate.road).id) else {
+        self.offsets_at(
+            index.road(candidate.road).id,
+            candidate.beside_curve(),
+            candidate.point,
+            candidate.tangent,
+            position,
+        )
+    }
+
+    /// As [`LaneTable::offsets`], from the closest point `point` of the road curve and its
+    /// horizontal tangent there. `beside_curve` is false past an end of the curve.
+    pub fn offsets_at(
+        &self,
+        road_id: u64,
+        beside_curve: bool,
+        point: [f64; 3],
+        tangent: [f64; 2],
+        position: [f64; 3],
+    ) -> Vec<LaneOffset> {
+        let Some(RoadLanes::Listed(lanes)) = self.road(road_id) else {
             return Vec::new();
         };
         // Past an end of the curve the road item, and with it the lane centre, has ended.
-        let lateral = candidate
-            .beside_curve()
-            .then(|| signed_lateral(position, candidate.point, candidate.tangent))
+        let lateral = beside_curve
+            .then(|| signed_lateral(position, point, tangent))
             .flatten();
         lanes
             .iter()
@@ -214,7 +239,7 @@ mod tests {
     /// Offsets at one pose on the only candidate road.
     fn measure(world: &World, x: f64, z: f64, heading: f64) -> Vec<LaneOffset> {
         let index = world.index();
-        let table = LaneTable::build(&world.data());
+        let table = LaneTable::build(&world.data(), 1);
         let at = pose(x, 0.0, z, heading);
         let found = find(&index, &at, &Config::default());
         assert_eq!(found.len(), 1, "{found:?}");
@@ -373,7 +398,7 @@ mod tests {
         let mut broken = data.roads[1].clone();
         (broken.id, broken.end) = (3, 0xdead);
         data.roads.push(broken);
-        let table = LaneTable::build(&data);
+        let table = LaneTable::build(&data, 1);
         assert_eq!(table.road_count(), 3);
         assert_eq!(table.road(1), Some(RoadLanes::Unresolved("no_lane_data")));
         assert!(matches!(table.road(3), Some(RoadLanes::Listed(l)) if l.len() == 1));
@@ -393,9 +418,9 @@ mod tests {
         let data = world.data();
         let mut reversed = data.clone();
         reversed.roads.reverse();
-        let table = LaneTable::build(&data);
-        assert_eq!(table, LaneTable::build(&data));
-        assert_eq!(table, LaneTable::build(&reversed));
+        let table = LaneTable::build(&data, 1);
+        assert_eq!(table, LaneTable::build(&data, 1));
+        assert_eq!(table, LaneTable::build(&reversed, 1));
         let ids: Vec<u64> = table.lanes().iter().map(|l| l.road_id).collect();
         assert_eq!(ids, [3, 3, 5, 5, 7, 7]);
     }
@@ -411,7 +436,7 @@ mod tests {
             let loaded = MapPackage::open(package.dir()).unwrap();
             assert_eq!(loaded.manifest().schema_minor, minor);
             assert_eq!(loaded.data().schema_minor, minor);
-            let table = LaneTable::build(loaded.data());
+            let table = LaneTable::build(loaded.data(), 1);
             let entry = table.lanes()[0];
             assert_eq!((entry.center, entry.geometry), (None, Quality::Unavailable));
         }
@@ -429,7 +454,7 @@ mod tests {
         let loaded = MapPackage::open(package.dir()).unwrap();
         assert_eq!(loaded.manifest().lane_position, Quality::Estimated);
         assert_eq!(loaded.data().schema_minor, 2);
-        let table = LaneTable::build(loaded.data());
+        let table = LaneTable::build(loaded.data(), 1);
         let centres: Vec<_> = table.lanes().iter().map(|l| l.center).collect();
         assert_eq!(centres, [records[0].center, None]);
         assert!(RoadIndex::open(package.dir()).is_ok());
@@ -441,7 +466,7 @@ mod tests {
         let dir = std::env::var_os("ROADPILOT_MAP_PACKAGE_ATS").expect("package folder");
         let package = MapPackage::open(std::path::Path::new(&dir)).unwrap();
         let manifest = package.manifest();
-        let table = LaneTable::build(package.data());
+        let table = LaneTable::build(package.data(), manifest.content_id());
         assert_eq!(table.road_count() as u64, manifest.counts.roads);
         assert_eq!(table.lanes().len() as u64, manifest.counts.lanes);
         let centred = table.lanes().iter().filter(|l| l.center.is_some()).count();

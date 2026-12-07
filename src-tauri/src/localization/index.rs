@@ -80,7 +80,11 @@ impl RoadIndex {
     /// Opens a package folder with the reference reader (checksums and references verified).
     /// R1 supports ATS only.
     pub fn open(dir: &Path) -> Result<Self, String> {
-        let package = MapPackage::open(dir).map_err(|e| e.to_string())?;
+        Self::from_package(&MapPackage::open(dir).map_err(|e| e.to_string())?)
+    }
+
+    /// As [`RoadIndex::open`], for a package that is already loaded.
+    pub fn from_package(package: &MapPackage) -> Result<Self, String> {
         let game = &package.manifest().game;
         if game != "ats" {
             return Err(format!(
