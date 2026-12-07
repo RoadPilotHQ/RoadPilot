@@ -19,6 +19,7 @@
 //! * [`tracker`]: temporal continuity and the uncertainty state.
 //! * [`lane_assigner`]: the lane of a matched road (R2.2).
 //! * [`lane_evaluation`]: compares lane results with labels of what the player saw (R2.3).
+//! * [`recording_check`]: the timing of a raw recording, for synchronization.
 //! * [`replay`]: reads recordings and runs the tracker over them.
 //! * [`evaluate`]: compares results with map-derived reference labels.
 
@@ -29,6 +30,7 @@ pub mod index;
 pub mod lane_assigner;
 pub mod lane_evaluation;
 pub mod lane_table;
+pub mod recording_check;
 pub mod replay;
 pub mod result;
 pub mod sample;
@@ -49,6 +51,7 @@ mod isolation {
         ("lane_evaluation", include_str!("lane_evaluation.rs")),
         ("lane_table", include_str!("lane_table.rs")),
         ("mod", include_str!("mod.rs")),
+        ("recording_check", include_str!("recording_check.rs")),
         ("replay", include_str!("replay.rs")),
         ("result", include_str!("result.rs")),
         ("sample", include_str!("sample.rs")),

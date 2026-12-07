@@ -1,0 +1,73 @@
+{
+  "annotator": "NAME",
+  "method": "frame-stepped screen recording, chase camera, route advisor hidden",
+  "source": "screen_recording",
+  "madeWithoutMapOrMatcher": false,
+  "recordings": [
+    {
+      "recording": "C1",
+      "fnv64": "FROM --markers",
+      "split": "calibration",
+      "authorization": "WHO authorized this recording, and WHEN",
+      "labelClockOffsetS": 0.0
+    },
+    {
+      "recording": "E1",
+      "fnv64": "FROM --markers",
+      "split": "evaluation",
+      "authorization": "WHO authorized this recording, and WHEN",
+      "labelClockOffsetS": 0.0
+    }
+  ],
+  "labels": [
+    {
+      "recording": "C1",
+      "fromS": 10.0,
+      "toS": 42.0,
+      "kind": "in_lane",
+      "section": "open_road",
+      "laneFromLeft": 2,
+      "lanesInDirection": 2,
+      "certainty": "certain",
+      "roadType": "two_sided",
+      "curvature": "straight",
+      "roadSegment": "NAME FROM SIGNS, or remove this line",
+      "note": ""
+    },
+    {
+      "recording": "C1",
+      "fromS": 43.0,
+      "toS": 47.0,
+      "kind": "lane_change",
+      "section": "open_road",
+      "laneFromLeft": 2,
+      "laneToLeft": 1,
+      "lanesInDirection": 2
+    },
+    {
+      "recording": "E1",
+      "fromS": 5.0,
+      "toS": 8.0,
+      "kind": "straddling",
+      "section": "open_road",
+      "laneFromLeft": 1,
+      "laneToLeft": 2,
+      "lanesInDirection": 3
+    },
+    {
+      "recording": "E1",
+      "fromS": 20.0,
+      "toS": 26.0,
+      "kind": "off_lane",
+      "section": "shoulder"
+    },
+    {
+      "recording": "E1",
+      "fromS": 30.0,
+      "toS": 33.0,
+      "kind": "uncertain",
+      "section": "merge",
+      "note": "lane markings fade out"
+    }
+  ]
+}

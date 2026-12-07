@@ -8,6 +8,7 @@
 //!     --out <new folder> [--config <json>] [--lane-config <json>] [--revision <text>]
 //!     <recording.jsonl>...
 //! cargo run --release --example evaluate_lanes -- --checksum <recording.jsonl>...
+//! cargo run --release --example evaluate_lanes -- --markers <recording.jsonl>...
 //! ```
 
 use roadpilot_lib::localization::config::{Config, LaneConfig};
@@ -15,6 +16,7 @@ use roadpilot_lib::localization::index::RoadIndex;
 use roadpilot_lib::localization::lane_assigner::LaneAssigner;
 use roadpilot_lib::localization::lane_evaluation::{Evaluation, LaneReference};
 use roadpilot_lib::localization::lane_table::LaneTable;
+use roadpilot_lib::localization::recording_check;
 use roadpilot_lib::localization::replay;
 use roadpilot_map_package::{MapPackage, checksum_reader};
 use serde_json::json;
@@ -48,6 +50,7 @@ fn main() -> Result<(), String> {
     let mut options: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut revision = None;
     let mut only_checksums = false;
+    let mut only_markers = false;
     let mut paths = Vec::new();
     let mut raw = std::env::args().skip(1);
     while let Some(arg) = raw.next() {
@@ -59,6 +62,7 @@ fn main() -> Result<(), String> {
             }
             "--revision" => revision = Some(value()?),
             "--checksum" => only_checksums = true,
+            "--markers" => only_markers = true,
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => paths.push(PathBuf::from(other)),
         }
@@ -69,6 +73,19 @@ fn main() -> Result<(), String> {
     if only_checksums {
         for path in &paths {
             println!("{} {}", stem(path)?, checksum(path)?);
+        }
+        return Ok(());
+    }
+    // Reads the recordings alone, so a labeller may use it without seeing any result.
+    if only_markers {
+        for path in &paths {
+            let report = json!({
+                "recording": stem(path)?,
+                "fnv64": checksum(path)?,
+                "check": recording_check::check(open(path)?).map_err(|e| e.to_string())?,
+            });
+            let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+            println!("{text}");
         }
         return Ok(());
     }

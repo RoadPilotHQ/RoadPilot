@@ -11,14 +11,14 @@ Given a recorded American Truck Simulator drive and a RoadPilot-Map package, Roa
 - Junction lane continuity is not implemented.
 - In-game lane accuracy has not been demonstrated.
 
-| Phase | Content                                                              | Status                                                                         |
-| ----- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| R1    | road matching of recorded drives                                     | implemented; compared with map-derived labels only                             |
-| R2.0  | estimated lane centres in map packages (RoadPilot-Map)               | implemented                                                                    |
-| R2.1  | [lane table and signed offsets](#lanes-and-signed-offsets-phase-r21) | implemented, synthetic tests                                                   |
-| R2.2  | [lane assigner](#lane-assignment-phase-r22)                          | implemented, synthetic tests; limits not validated                             |
-| R2.3  | [independent evaluation](lane-evaluation.md)                         | tool and label format implemented; **validation pending, no independent data** |
-| R2.4  | documentation                                                        | this document and [lane-evaluation.md](lane-evaluation.md)                     |
+| Phase | Content                                                                            | Status                                                                         |
+| ----- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| R1    | road matching of recorded drives                                                   | implemented; compared with map-derived labels only                             |
+| R2.0  | estimated lane centres in map packages (RoadPilot-Map)                             | implemented                                                                    |
+| R2.1  | [lane table and signed offsets](#lanes-and-signed-offsets-phase-r21)               | implemented, synthetic tests                                                   |
+| R2.2  | [lane assigner](#lane-assignment-phase-r22)                                        | implemented, synthetic tests; limits not validated                             |
+| R2.3  | [independent evaluation](lane-evaluation.md), [test plan](lane-validation-plan.md) | tool and label format implemented; **validation pending, no independent data** |
+| R2.4  | documentation                                                                      | this document and [lane-evaluation.md](lane-evaluation.md)                     |
 
 **Limits of road localization. Read these before using any result:**
 
