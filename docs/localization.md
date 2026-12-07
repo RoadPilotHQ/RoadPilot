@@ -1,0 +1,238 @@
+# Offline road localization (phase R1)
+
+Given a recorded American Truck Simulator drive and a RoadPilot-Map package, RoadPilot states for each telemetry frame which road item the truck is most likely on, in which direction it travels, and how reliable that is.
+
+**Limits of this phase. Read these before using any result:**
+
+- ATS only. ETS2 is not supported and nothing about it has been verified.
+- Open road only.
+- No lane localization.
+- No junction localization.
+- No independent ground truth. The evaluation labels were read from the same map the matcher uses.
+- No connection to vehicle control. R1 does not enable autonomous driving.
+
+Road curves in a map package are estimates (see [map.md](map.md)). No R1 result may be used for steering, including `matched`.
+
+## Architecture
+
+The module is `src-tauri/src/localization/`. It reads files and returns values. The running application does not use it: there is no Tauri command, no UI, no telemetry connection and no link to the control pipeline. A test scans the module sources for such references.
+
+```mermaid
+flowchart LR
+    REC["Recording (JSON Lines)"] --> REPLAY["replay"]
+    REPLAY --> SAMPLE["sample"]
+    PKG["Map package"] --> INDEX["index"]
+    SAMPLE --> CAND["candidates"]
+    INDEX --> CAND
+    CAND --> TRACK["tracker"]
+    INDEX --> TRACK
+    TRACK --> RESULT["result"]
+    RESULT --> EVAL["evaluate"]
+    LABELS["Reference labels"] --> EVAL
+```
+
+Dependencies added: `roadpilot-map-geometry` and `roadpilot-map-model`, at the same RoadPilot-Map revision as `roadpilot-map-package`. No third-party dependency, no schema change.
+
+## Coordinates and units
+
+| Quantity | Convention | Source |
+|---|---|---|
+| World axes | X east, Y up, Z south | telemetry protocol, map package format |
+| Distance | map world units; about one metre, not formally confirmed | [ADR-002](architecture/ADR-002-coordinate-system.md) |
+| Node position | stored integers divided by 256 | map package format |
+| Heading | fraction of a turn, counterclockwise from north (-Z) | telemetry protocol |
+| Speed | m/s, negative when reversing | telemetry protocol |
+
+## Road geometry index
+
+`index::RoadIndex` is built from the records of a package and is separate from the display data of the map view, which keeps only flat simplified lines.
+
+- A **road item** has one UID and runs between two nodes. It is both the road identifier and the segment: results name the UID and the two node IDs. UIDs are stable only within one package.
+- The curve of each road is rebuilt in `f64` from the stored node positions, node directions and stored length (cubic Hermite, as the package defines it).
+- A grid over the curve boxes preselects roads near a position, so a sample never scans the whole map.
+- Connectivity comes from shared nodes and from junction records, which connect their nodes. Junctions have no placed geometry. Lane connections are not used.
+
+The package function `RoadCurve::project` refines only around interior samples of its coarse search. A closest point within the first or last 1/64 of a curve is returned as the end point, which on a long road is several units off. R1 refines those two intervals itself; RoadPilot-Map is unchanged.
+
+## Candidate generation
+
+For one position, a road is a candidate if all of these hold:
+
+| Limit (config key) | Default | Meaning |
+|---|---|---|
+| `candidateRadius` | 25 | lateral distance; divided road items put the truck 11 to 17 units beside their curve |
+| `headingGateDeg` | 30 | angle between the truck's axis, either way round, and the road tangent |
+| `heightGate` | 4 | height difference |
+| `endOverrun` | 3 | distance past an end of the curve |
+
+Candidates are ranked by lateral distance plus overrun. The ranking only decides whether candidates can be separated. Lane data never excludes or ranks a road.
+
+All limits are starting values from one ATS region. They are configurable (`--config`) and **not validated**.
+
+## Temporal tracking
+
+The tracker keeps a small set of roads that may be the current one. It uses no clock and no randomness.
+
+1. Candidates must be reachable from the tracked roads: through shared nodes, up to `maxJunctions` (3) junction pieces, and whole roads whose total length is covered by the distance travelled since the last candidate plus `topologySlack` (25). When the direction of travel is known, only the end ahead is used.
+2. A road the truck has run past does not compete with a road it is beside.
+3. While the truck is beside a tracked road, another road competes only if it is closer by more than `ambiguityMargin` (5). That is reported as `ambiguous` with reason `conflicting_evidence`.
+4. A clearly closer but unreachable road is listed and makes the result `ambiguous`; it is never tracked.
+5. If **no** candidate is reachable from the tracked roads and there is a valid match history, the candidate is shown as `recovery` with reason `unreachable`. It is not matched and does not become the new basis. The reach grows with the distance travelled until a connected road appears or the history expires.
+6. Continuity is broken by a new session, a simulation time step above `maxSampleGapS` (1 s), simulation time running backwards, or a displacement above speed × time + `jumpTolerance` (5).
+7. The history of the last matched road expires after `historyDistance` (300) or `historyTimeS` (30 s of simulation time).
+
+Motion uses simulation time, not receive time.
+
+## Direction of travel
+
+The direction is relative to the stored road direction: `along_road`, `against_road` or `undetermined`. It is reported only if the speed is at least `minSpeedMps` (0.5), and the heading with the sign of the speed **agrees** with the observed movement of at least `minMovement` (0.5). This is geometry, not the legal direction of a lane.
+
+`laneEvidence` (`agrees`, `contradicts`, `unknown`) says whether the package stores a lane in that direction. It is information only and says nothing about the lane occupied.
+
+## States
+
+There is no confidence percentage. Only `matched` states that the truck is on a road.
+
+| State | Meaning | Road in the result |
+|---|---|---|
+| `unavailable` | no usable input and no earlier match | none |
+| `no_candidate` | usable input, no road within the limits, no earlier match | none |
+| `ambiguous` | several candidates that cannot be separated | list in `alternatives` only |
+| `weak_match` | one candidate, evidence not sufficient | `candidate` |
+| `matched` | one candidate, confirmed | `road` |
+| `degraded` | there was a match; input or candidates are missing now | `lastMatched`, with age and distance, as history |
+| `recovery` | re-acquiring after `degraded`, a break or a contradiction | `candidate`; `lastMatched` as history |
+
+A single candidate becomes `matched` only if all of these hold:
+
+- at least `confirmDistance` (15) was travelled with it as the single candidate. Following a shared node from a single tracked road keeps this distance; passing a junction restarts it;
+- the frame age is known from its QPC stamps and at most `maxAgeMs` (150). A frame of unknown age is never `matched`;
+- the estimated curve reproduces the stored road length;
+- it is reachable from the tracked road, while there is a match history and continuity is intact. After a break (rule 6) the position itself has jumped or is unknown, so connectivity is not required and the road is acquired afresh.
+
+So being the nearest road is never enough, and a vehicle that has not moved is never `matched` from a first fix.
+
+```mermaid
+stateDiagram-v2
+    [*] --> unavailable
+    unavailable --> no_candidate: usable input
+    unavailable --> weak_match: one candidate
+    unavailable --> ambiguous: several
+    no_candidate --> weak_match
+    ambiguous --> weak_match: one remains
+    weak_match --> ambiguous: rival appears
+    weak_match --> matched: confirmed
+    matched --> ambiguous: fork or rival
+    matched --> degraded: input or candidates missing
+    matched --> recovery: jump, gap, unreachable
+    degraded --> recovery: candidate returns
+    recovery --> matched: confirmed
+```
+
+`reason` explains every state other than `matched`: `unsupported_game`, `invalid_frame`, `out_of_order`, `no_timestamp`, `paused`, `missing_position`, `invalid_position`, `stale`, `near_junction`, `off_network`, `several_candidates`, `conflicting_evidence`, `unreachable`, `position_jump`, `sample_gap`, `time_reset`, `confirming`, `unknown_age`, `curve_length_inconsistent`.
+
+An all-zero placement counts as `invalid_position`, although the wire validation accepts it.
+
+## Result contract
+
+One result per frame record (`result::LocalizationResult`), written as one JSON line:
+
+| Field | Content |
+|---|---|
+| `session`, `sequence`, `simTimeUs`, `receivedUs` | identity and time of the frame |
+| `state` | see above |
+| `road` / `candidate` | `roadId`, `startNode`, `endNode`, projected `position`, curve parameter `t`, `lateralDistance`, `overshoot`, `headingDifferenceDeg`, `heightDifference`, `direction`, `topology`, `laneEvidence`, `curveLengthConsistent` |
+| `reason` | why the state is not `matched` |
+| `candidateCount`, `alternatives` | all other candidates, best first |
+| `evidence` | `ageUs`, `motion` (`consistent`, `jump`, `unknown`), `confirmedDistance` |
+| `lastMatched` | history for non-`matched` results |
+
+The map's `contentId` and the configuration are in `summary.json` of the run.
+
+## Replay workflow
+
+Recordings are those of the diagnostic recorder ([telemetry.md](telemetry.md)). Work on a copy; the runner only reads them. From `src-tauri`:
+
+```powershell
+cargo run --release --example localize_replay -- --package <package folder> --out <new folder> `
+    --reference <labels.json> --revision <commit> <recording.jsonl>...
+```
+
+The output folder must not exist. It receives `<recording>.results.jsonl` and `summary.json` (content ID, configuration, revision, recording checksums, state counts and, with labels, the evaluation). The same inputs give byte-identical output.
+
+Recordings, labels, results and map packages are derived from game data and stay local. Do not commit them.
+
+## Reference annotation format
+
+```json
+{
+  "contentId": "<package content id>",
+  "annotator": "<who>",
+  "method": "<how>",
+  "labels": [
+    {
+      "recording": "<file name without .jsonl>",
+      "fromSequence": 100,
+      "toSequence": 200,
+      "roads": ["<road UID, hex>"],
+      "direction": "along_road",
+      "area": "open_road",
+      "uncertain": false,
+      "rationale": "<why>"
+    }
+  ]
+}
+```
+
+`roads` may name several acceptable roads; an empty list means no road item is expected. `direction` is optional. `area` is `open_road` or `junction_adjacent`. Ranges of one recording must not overlap. The runner rejects labels of another package or with unknown roads.
+
+## Evaluation metrics
+
+Counts are per frame record, so they are weighted by time.
+
+- Groups: `all`, `open_road` and `junction_adjacent` (certain labels only), `uncertain_reference`, `unlabelled`.
+- For `matched`, `weak_match` and `recovery`: expected road, wrong road, road named although none expected, and the total.
+- For `ambiguous`: whether the expected road is among the candidates.
+- Direction: agrees, disagrees, undetermined.
+- Lateral distance distribution; changes between matched roads, unconnected changes, A→B→A; interruptions and the distance until matched again.
+- Every contradicting `matched` stretch is listed.
+
+## Evaluation of 2026-12-07
+
+**These figures are agreement with map-derived labels. They are not measured accuracy.**
+
+- Data: ten consecutive ATS recordings of one drive (one truck, one region, one day), 29,220 frames, ATS package schema 1.0 `cba63760bde5b3a1`, default configuration.
+- Labels: 99 ranges naming 35 road items, written by an AI assistant from plots of the track over the package roads, before the matcher was first run on these recordings. Range limits were set at road ends by a script. No human has reviewed them.
+- No train and evaluation split exists. The defaults come from a feasibility analysis that had measured these same recordings, and one tracking rule was added after the first run (below). The data is too small and too uniform for a meaningful split.
+- On open road the labels name the road under the track, which comes from the same geometry the matcher projects onto. Agreement there is close to circular; it would not reveal an error in the map.
+
+| Group | Frames | `matched`: expected / wrong / none expected | `weak_match` | `recovery` | `degraded` | `no_candidate` | `unavailable` |
+|---|---|---|---|---|---|---|---|
+| Open road | 16,085 | 12,704 / 0 / 0 | 3,381 | 0 | 0 | 0 | 0 |
+| Junction adjacent | 6,362 | 1,670 / 0 / 143 | 683 | 580 | 1,488 | 1,798 | 0 |
+| Uncertain reference | 134 | 0 | 0 | 0 | 0 | 134 | 0 |
+| Unlabelled (all paused) | 6,639 | 0 | 0 | 0 | 3,201 | 0 | 3,438 |
+| All | 29,220 | 14,374 / 0 / 143 | 4,064 | 580 | 4,689 | 1,932 | 3,438 |
+
+- **`matched` where no road was expected (143 frames):** 94 within 3 units past a road end (`endOverrun`), 38 within a frame or two of a label limit, and **11 a real false match**: inside a junction, a ramp 17 to 19 units beside the truck. It was left as it is.
+- `weak_match` and `recovery` never named a wrong road; they named a road where none was expected in 83 and 250 frames.
+- Direction, over single-road results on an expected road: 15,568 agree, 0 disagree, 3,117 undetermined.
+- Lateral distance of `matched` (14,517 frames): median 2.2, p90 12.1, p99 17.2, maximum 18.9.
+- Continuity: 33 changes of the matched road, 0 unconnected, 0 A→B→A.
+- Interruptions: 23, of which 13 returned to `matched` after a median of 56 units (maximum 92). The other 10 are the pause at the end of each recording.
+- Ambiguity: 0 `ambiguous` frames in these recordings. That behaviour is covered by synthetic tests only.
+- One labelled road was never `matched`: a recording starts less than `confirmDistance` before its end.
+
+**First run, before the rule on unreachable roads:** 14,255 expected, 259 none expected, 1 unconnected change, 201 `ambiguous`. In a junction gap the tracker had matched the opposite carriageway, 17 units away and unreachable, and then treated the correct next road as unreachable. Tracking rule 5 fixes this; two synthetic tests reproduce it.
+
+## Known limitations
+
+- Everything listed at the top of this document.
+- The labels have the weaknesses stated above.
+- Stale telemetry, position jumps, missing samples, ambiguity, reversing and left-hand traffic do not occur in the evaluated recordings; the first five are tested synthetically, left-hand traffic not at all.
+- In and near junctions there is no geometry: expect `degraded`, `recovery` or `no_candidate`, and occasional false matches onto a neighbouring road.
+- A road that topology does not connect stays in `recovery` for up to the history limits, even if it is correct.
+- Each junction restarts confirmation, so short road items between junctions may never be `matched`.
+- The truck position is a single reference point between the axles; trailers are ignored.
+- The curve shape has never been measured against the game, and the game version of a package is unknown.
+- The index holds the whole map (224,870 roads for the ATS package). Its memory use was not measured.

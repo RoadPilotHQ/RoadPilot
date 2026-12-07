@@ -1,6 +1,7 @@
 pub mod control;
 mod control_app;
 mod diagnostics;
+pub mod localization;
 mod map;
 mod platform;
 mod telemetry;
