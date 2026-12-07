@@ -1,8 +1,26 @@
-# Offline road localization (phase R1)
+# Offline road and lane localization (phases R1 and R2)
 
-Given a recorded American Truck Simulator drive and a RoadPilot-Map package, RoadPilot states for each telemetry frame which road item the truck is most likely on, in which direction it travels, and how reliable that is.
+Given a recorded American Truck Simulator drive and a RoadPilot-Map package, RoadPilot states for each telemetry frame which road item the truck is most likely on, in which direction it travels, and how reliable that is (R1). For frames with a confirmed road it can also state a lane against estimated lane centres (R2).
 
-**Limits of this phase. Read these before using any result:**
+## Scope and status
+
+- R2 is offline localization only.
+- It does not control the vehicle.
+- It does not generate steering or other inputs.
+- It does not provide validated safety warnings. Its results must not be used for vehicle control or warnings.
+- Junction lane continuity is not implemented.
+- In-game lane accuracy has not been demonstrated.
+
+| Phase | Content                                                              | Status                                                                         |
+| ----- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| R1    | road matching of recorded drives                                     | implemented; compared with map-derived labels only                             |
+| R2.0  | estimated lane centres in map packages (RoadPilot-Map)               | implemented                                                                    |
+| R2.1  | [lane table and signed offsets](#lanes-and-signed-offsets-phase-r21) | implemented, synthetic tests                                                   |
+| R2.2  | [lane assigner](#lane-assignment-phase-r22)                          | implemented, synthetic tests; limits not validated                             |
+| R2.3  | [independent evaluation](lane-evaluation.md)                         | tool and label format implemented; **validation pending, no independent data** |
+| R2.4  | documentation                                                        | this document and [lane-evaluation.md](lane-evaluation.md)                     |
+
+**Limits of road localization. Read these before using any result:**
 
 - ATS only. ETS2 is not supported and nothing about it has been verified.
 - Open road only.
@@ -32,8 +50,23 @@ flowchart LR
     RESULT --> ASSIGN
     SAMPLE --> ASSIGN
     RESULT --> EVAL["evaluate"]
-    LABELS["Reference labels"] --> EVAL
+    LABELS["Road reference labels"] --> EVAL
+    ASSIGN --> LEVAL["lane_evaluation"]
+    RESULT --> LEVAL
+    LANES --> LEVAL
+    LLABELS["Player-visible lane labels"] --> LEVAL
 ```
+
+Road matching and lane assignment are separate stages:
+
+| Part                         | Takes                                         | Answers                             | Never does                            |
+| ---------------------------- | --------------------------------------------- | ----------------------------------- | ------------------------------------- |
+| R1 (`candidates`, `tracker`) | samples and the road index                    | which road, which direction         | read lane centres or choose a lane    |
+| `lane_table`                 | package records                               | which lanes a road has, offsets     | choose a lane                         |
+| `lane_assigner`              | each sample, its R1 result, index, lane table | which lane of the matched road      | search for roads or change R1 results |
+| `lane_evaluation`            | R1 and lane results, lane labels              | how the lanes compare with a person | change limits or results              |
+
+The road index and the lane table must be built from the same package. UIDs are only stable within one package, so the assigner refuses two different content ids. The replay tools build both from one opened package.
 
 Dependencies added: `roadpilot-map-geometry` and `roadpilot-map-model`, at the same RoadPilot-Map revision as `roadpilot-map-package`. No third-party dependency. R2.1 moved all three to revision `c0d3f8919a68a03ae085ae6108d8729c6fad2b94` (map package schema 1.2, see below).
 
@@ -163,6 +196,8 @@ cargo run --release --example localize_replay -- --package <package folder> --ou
 ```
 
 The output folder must not exist. It receives `<recording>.results.jsonl` and `summary.json` (content ID, configuration, revision, recording checksums, state counts and, with labels, the evaluation). The same inputs give byte-identical output.
+
+**Known defect in `summary.json`:** the two values per recording are swapped. `bytes` holds the FNV-1a checksum (decimal) and `fnv64` holds the file size (hexadecimal). It is left unchanged so that outputs stay comparable with earlier runs. For checksums use `evaluate_lanes --checksum` ([lane-evaluation.md](lane-evaluation.md#procedure)), which is correct.
 
 Recordings, labels, results and map packages are derived from game data and stay local. Do not commit them.
 
@@ -295,6 +330,15 @@ The road index and the lane table must come from the same package; the assigner 
 
 A named lane carries side, index, travel direction, `centerOffset`, `templateChecked` and `offset`, with the meanings and signs of [R2.1](#signed-offset). Lanes are never filtered by travel direction, and heading is not used beyond R1's own gate.
 
+### How a lane is selected
+
+1. The road is the one R1 reports as `matched`. No other road is looked at.
+2. The road needs a usable lane model: lanes listed, a centre for every lane, centres far enough apart, and the truck not past an end of the curve.
+3. The truck position is projected across the road curve at R1's closest point, which gives a signed offset to every lane centre ([R2.1](#signed-offset)). The assigner uses the horizontal distance only.
+4. Every lane within its outer limit is a candidate. The limits and rules below decide the state.
+
+Each result is one JSON line with `session`, `sequence`, `roadId`, `state` and the fields of that state.
+
 ### Limits
 
 The distance to a centre is compared with three limits that scale with the **spacing**: the distance to the nearest other centre of the same road, if that is at most `maxNeighbourDistance`. A lane without such a neighbour (a single lane, or lanes on the two sides of a median) is isolated and gets fixed limits. No lane width is assumed or reported.
@@ -338,7 +382,7 @@ From `src-tauri`, add `--lanes` to the replay command of this document, with a p
 
 ### What was observed
 
-Behaviour on the ten recordings below with an ATS package of schema 1.2 (`2cf7334886baef8c`), default limits, no limit changed afterwards. **This is not an accuracy measurement:** nothing says which lane the truck was really in, and these recordings were used during development.
+Behaviour on the ten recordings of the [R1 evaluation](#evaluation-of-2026-12-07) with an ATS package of schema 1.2 (`2cf7334886baef8c`), default limits, no limit changed afterwards. **This is not an accuracy measurement:** nothing says which lane the truck was really in, and these recordings were used during development.
 
 | State                                 | Frames of 29,220 |
 | ------------------------------------- | ---------------- |
@@ -350,6 +394,24 @@ Behaviour on the ten recordings below with an ATS package of schema 1.2 (`2cf733
 | `off_lane_model`                      | 8                |
 
 No lane statement lies on a frame that R1 had not matched to the same road, one change of the assigned lane happens within a road, and two runs give identical files. With the older package without lane centres, all 14,517 matched frames are `no_lane_model`.
+
+## What has been tested for R2
+
+| Evidence                                                               | Kind                     | Says                                                        |
+| ---------------------------------------------------------------------- | ------------------------ | ----------------------------------------------------------- |
+| unit tests of `lane_table`, `lane_assigner`, `lane_evaluation`         | synthetic                | the code does what is described                             |
+| every road and lane of local ATS packages is in the lane table         | real map data            | nothing is lost on the way; not that centres are right      |
+| replay of the ten development recordings ([above](#what-was-observed)) | development data         | how often each state occurs; not whether the lane was right |
+| R1 outputs unchanged after R2.1 and R2.2                               | regression               | R2 did not alter road matching                              |
+| [independent evaluation](lane-evaluation.md)                           | player-visible reference | **nothing yet: no such data exists**                        |
+
+From `src-tauri`:
+
+```powershell
+cargo test localization
+```
+
+The replay and evaluation commands are in [Replay workflow](#replay-workflow), [Running it](#running-it) and [lane-evaluation.md](lane-evaluation.md#procedure). The package and recordings they need are local.
 
 ## Known limitations
 
