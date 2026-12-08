@@ -40,6 +40,7 @@ The user reviews without looking at any RoadPilot prediction.
 - Rust toolchain and this repository for the evaluation.
 - An ATS map package of schema 1.2, built from the game version that is driven (RoadPilot-Map, `build-package`).
 - Disk space: telemetry takes about 10 MB per minute (measured on existing recordings). Check the video size with a one-minute trial.
+- For the [frame rate check](#frame-rate) of P2: the PresentMon console program, Python 3 and the local check script (`fps-check.py`, **not part of this repository**).
 
 No further software is needed. The Input SDK plugin is not used.
 
@@ -185,6 +186,74 @@ If the spread is above 0.5 s, find the cause before the drive is evaluated; if i
 ### What is not known
 
 The delay between the picture changing and the plugin reporting the pause has not been measured. Video and telemetry run on different clocks and one constant offset is applied, so drift remains as error. The video has a resolution of one video frame, the telemetry of one frame interval (median about 17 ms, with longer gaps). The spread of the six offsets is the only evidence of how good the alignment is; report it with the results.
+
+## Frame rate
+
+How the frame rate of **P2** is judged. Whether later drives are measured the same way is not decided. No drive has been measured by this method.
+
+### Acceptance definition
+
+**P2 passes the frame rate check if every complete one-second interval of active gameplay holds at least 30 presented frames according to PresentMon.** One interval below 30 is a failure. An average does not count.
+
+- A presented frame is one `Present()` call of the game, whether or not it reached the screen.
+- The **window** starts at the first resume in the telemetry recording (the truck is visible in active gameplay) and ends where the third pause, the final [marker](#markers), begins.
+- The **active segments** are: start to pause 1, resume 1 to pause 2, resume 2 to pause 3.
+- Only the intentional pauses are excluded. Slow gameplay, standing, drops while the game is still loading scenery and any other low period inside a segment count.
+- OBS output frame rate, the telemetry frame counter and GPU utilization are **not** the game's frame rate and are not used.
+
+### Intervals and pause boundaries
+
+- Intervals are counted without gaps from the start of each segment. So no interval crosses a pause boundary, and the first second after the start and after each pause is complete.
+- The rest of a segment before a pause, or before the end of the window, is an **incomplete interval** of less than one second. It is listed with its length and frames. If it holds fewer than 30 frames per second of its length (rounded down), the result is inconclusive.
+- Frames during the pauses are listed, not judged.
+- A pause begins or ends between two telemetry frames. Both carry the Windows performance counter (`producedQpc`), the same clock as PresentMon's `QPCTime`. The drive is evaluated with the shortest and with the widest active time that this allows: **fail** if both have an interval below 30, **inconclusive** if only one has.
+
+### Results
+
+| Result       | Meaning                                        | For P2     |
+| ------------ | ---------------------------------------------- | ---------- |
+| PASS         | every complete interval has at least 30 frames | passes     |
+| FAIL         | at least one complete interval is below 30     | fails      |
+| INCONCLUSIVE | the files do not allow either of the two above | not passed |
+
+Inconclusive, among others: the recording does not start with a resume, has not exactly three complete pauses, is incomplete, reports lost records or holds more than one plugin session; a pause boundary has no counter value; the CSV lacks a needed column or has a missing, invalid or non-increasing timestamp or a damaged row; more than one swap chain or process presents inside the window; the capture does not cover the whole window; the incomplete-interval and boundary cases above. No record is skipped to reach a result.
+
+### Capture and evaluation
+
+PresentMon needs an elevated PowerShell (or membership in the Windows group "Performance Log Users"). Start it **before ATS** with a new file name, and stop it with Ctrl+C **after ATS is closed**:
+
+```powershell
+<PresentMon.exe> --process_name amtrucks.exe --v1_metrics --qpc_time --output_file <folder>\P2-presentmon.csv
+```
+
+Then, with the telemetry of the same drive, after both files are closed:
+
+```powershell
+python fps-check.py presentmon P2-presentmon.csv --telemetry P2.jsonl
+```
+
+The script needs the columns `ProcessID`, `SwapChainAddress` and `QPCTime`, and checks `Application` if present. That `--v1_metrics --qpc_time` writes `QPCTime` as the counter value of the `Present()` call was read from the PresentMon 2.6.1 source. **It has not been verified with a real ATS capture**; the script has only seen synthetic files. Other layouts are rejected.
+
+### Video cross-check
+
+```powershell
+python fps-check.py video <copy of P2.mkv> --start <s> --pause <from>-<to> --pause <from>-<to> --end <s>
+```
+
+The times are video positions: the truck first visible, the first two pause screens and the start of the third. `--standing <from>-<to>` marks stretches with a standing truck, where an unchanged picture says nothing. The script counts the pictures that differ from the one before, per second.
+
+- It measures what reached the recording, not what the game presented: at most 60 per second, one frame of jitter either way, and frames lost by the recorder are missing.
+- It never fails a drive and never overrides a failed PresentMon result.
+- A moving second below 30, or a PresentMon pass that the video contradicts, is investigated and the outcome written down. Values just around 30 are expected to scatter.
+
+### Recorder statistics
+
+Reset the OBS statistics before starting the video, and note after stopping it, in the P2 notes:
+
+- frames missed due to rendering lag,
+- frames skipped due to encoding lag.
+
+They describe the quality of the recording, not the game's frame rate.
 
 ## Labelling procedure
 
@@ -338,7 +407,7 @@ For every drive; `C1` is written out here. Recordings, videos, hashes and timing
 - [ ] `C1.jsonl` exists and, once the game runs, grows.
 - [ ] Start ATS; RoadPilot shows live telemetry.
 - [ ] Control section, before driving: **Dry Run**, supervisor state **Disabled**. Do not press Arm or Activate. If it shows anything else, stop the session.
-- [ ] Game: chase camera, route advisor and GPS map hidden, stable frame rate of at least 30 fps.
+- [ ] Game: chase camera, route advisor and GPS map hidden, stable frame rate of at least 30 fps. For P2 this is [measured](#frame-rate).
 - [ ] Standing: two [pause markers](#markers). No other pause before they are done.
 - [ ] Drive by the [test-drive checklist](#test-drive-checklist-while-driving).
 - [ ] Standing: one pause marker. No further pause with a resume after it.
@@ -379,6 +448,8 @@ The checklist above applies with `P2` for `C1`, except the items on P2 itself, a
 - **Chase camera for the whole video**, with no change of view. Include stretches with 2 and 3 lanes and at least one lane change, where the road allows.
 - **Exactly three complete pauses**, the markers. With any other pause, repeat the trial under a new name.
 - Both files saved, hashed and backed up as above.
+- [Frame rate](#capture-and-evaluation): PresentMon runs from before ATS is started until after it is closed. `P2-presentmon.csv` is saved, hashed and backed up like the other two and never copied into the review folder. Note the PresentMon version and the SHA-256 of `fps-check.py`.
+- Note the two [recorder statistics](#recorder-statistics).
 
 P2 passes when all of these hold:
 
@@ -386,6 +457,7 @@ P2 passes when all of these hold:
 2. Synchronization: spread at most 0.5 s, or above it with the cause found; never above 1 s.
 3. The lanes are readable in the video.
 4. The [user's own labels](#own-labels-of-p2-first-user) are compared with Claude's, the differences written down, and the user accepts the method.
+5. The [frame rate check](#frame-rate) gives PASS, and anything the video cross-check raised is investigated and written down.
 
 P2 labels are frozen like any other, with [all intervals reviewed](#review-sample).
 
@@ -402,4 +474,5 @@ P2 labels are frozen like any other, with [all intervals reviewed](#review-sampl
 - Calibration roads are recognised by the road R1 names; a wrong R1 road can exclude or admit frames wrongly.
 - Counts are per frame, so slow driving weighs more.
 - Road item ends and lane spacing are invisible to the labeller.
+- Frame rate: the fixed intervals can split a short drop so that neither second falls below 30; a game held at exactly 30 can fail through jitter; the delay between the picture and the pause flag is [not measured](#what-is-not-known); PresentMon itself adds some load. It is measured on P2 only and says nothing about the frame rate of other drives.
 - One truck, one player and a few roads. ATS only; ETS2 and left-hand traffic are not covered.
