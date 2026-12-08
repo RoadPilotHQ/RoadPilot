@@ -403,9 +403,10 @@ For every drive; `C1` is written out here. Recordings, videos, hashes and timing
 ### During the recording
 
 - [ ] Start the video.
+- [ ] **Mandatory:** start RoadPilot only through the startup procedure that was verified and approved for this session, with the release executable of the noted commit. Never use a desktop shortcut or `npm run desktop` (`tauri dev`) for a validation recording. A startup script made for another test is not approved by that; it needs its own verification.
 - [ ] In a new PowerShell, from the repository: `$env:ROADPILOT_TELEMETRY_RECORD = "<folder>\C1.jsonl"; .\src-tauri\target\release\roadpilot.exe`. The file must be new: an existing file is not overwritten and nothing is recorded.
-- [ ] `C1.jsonl` exists and, once the game runs, grows.
-- [ ] Start ATS; RoadPilot shows live telemetry.
+- [ ] **Before starting ATS:** `C1.jsonl` exists and is not empty. If it is missing or empty, stop the session: do not start ATS, do not drive, and stop the video.
+- [ ] Start ATS; RoadPilot shows live telemetry, and `C1.jsonl` grows once the game runs.
 - [ ] Control section, before driving: **Dry Run**, supervisor state **Disabled**. Do not press Arm or Activate. If it shows anything else, stop the session.
 - [ ] Game: chase camera, route advisor and GPS map hidden, stable frame rate of at least 30 fps. For P2 this is [measured](#frame-rate).
 - [ ] Standing: two [pause markers](#markers). No other pause before they are done.
