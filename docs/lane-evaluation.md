@@ -46,12 +46,14 @@ Per label:
 | `section`          | all                                    | `open_road`, `road_transition`, `junction_approach`, `junction`, `junction_exit`, `ramp`, `merge`, `lane_drop`, `shoulder`, `reversing` |
 | `laneFromLeft`     | `in_lane`, `lane_change`, `straddling` | lane k, counted from the driver's left, **only lanes of the own direction**; for a change, the lane left                                |
 | `laneToLeft`       | `lane_change`, `straddling`            | the lane entered, or the other (neighbouring) lane                                                                                      |
-| `lanesInDirection` | with a lane number                     | lanes of the own direction visible on screen                                                                                            |
+| `lanesInDirection` | with a lane number                     | marked lanes of the own direction visible on screen; road width alone adds none                                                         |
 | `certainty`        | optional                               | `certain` (default) or `probable`, only for `in_lane`; probable labels are scored apart                                                 |
 | `roadType`         | optional                               | `one_way`, `two_sided`, `unknown` (default)                                                                                             |
 | `curvature`        | optional                               | `straight`, `curve`, `unknown` (default)                                                                                                |
 | `roadSegment`      | optional                               | a name readable on screen, such as from signs                                                                                           |
 | `note`             | optional                               | free text                                                                                                                               |
+
+When to count a lane and when to use `certain`, `probable` or `uncertain` is defined in the [labelling rules](lane-validation-plan.md#lane-count-and-certainty-rules). A lane number always needs `lanesInDirection`; if the count cannot be established, the label is `uncertain` without lane numbers.
 
 The tool rejects overlapping ranges, labels of unlisted recordings, lane numbers outside 1 to n, missing authorization text, one file or one `roadSegment` in both splits, unknown fields, and a recording whose checksum differs.
 

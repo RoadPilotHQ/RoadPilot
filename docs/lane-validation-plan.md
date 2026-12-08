@@ -162,11 +162,46 @@ Label format: [lane-evaluation.md](lane-evaluation.md#label-format), starting fr
 
 1. The session cannot play video. It looks at still frames named by their video position: one per second as an overview, ten per second around changes. Boundaries come from the detailed frames.
 2. It works in manageable segments without gaps, and records which stretches it has actually looked at. If its capacity is not enough, it stops and asks for a smaller segment. Time not looked at is reported as not reviewed.
-3. **Lane count:** all marked travel lanes of your own direction, between the centre line or median and the right edge line. Shoulders do not count. Marked turn or acceleration lanes count.
+3. **Lane count and certainty:** by the [rules below](#lane-count-and-certainty-rules). Painted markings decide, not the width of the road.
 4. **Lane change:** from the first wheel touching the marking until all wheels are inside the new lane.
 5. **Guard time:** at least 1 s stays unlabelled between an `in_lane` range and any other label. The unlabelled time is not scored; the delay to the new lane is still measured.
-6. Never force a lane. `probable` for a lane that is believed but cannot be seen well; `uncertain`, with the frame positions in `note`, if it cannot be decided; `excluded` for pauses, menus and loading.
+6. Never force a lane. `uncertain`, with the frame positions in `note`, if it cannot be decided; `excluded` for pauses, menus and loading.
 7. The label file is validated, then a review list (CSV) is generated.
+
+### Lane count and certainty rules
+
+These rules apply to the labelling session and to the user's own labels and review. They were revised after trial drive P and before any calibration or evaluation drive. P was labelled under the earlier wording; its frozen labels stay as they are.
+
+**Painted markings**
+
+- Count the lanes of the truck's own direction from the visible lane markings, between the centre line or median and the right edge line.
+- Shoulders and emergency areas are not lanes. Opposing lanes are not counted.
+- Clearly marked turn, exit and acceleration lanes count.
+- Additional asphalt width alone is never a lane, and no lane number follows from road width.
+
+**Unmarked widening** (the road gets wider with no clearly visible marking that separates the added width)
+
+- Do not count the added width as a lane by itself, and do not assume that the truck's lane number has changed.
+- If the visible evidence does not establish both the lane count and the occupied lane, the kind is `uncertain`.
+- A clear position with an ambiguous total is also `uncertain`: a lane number cannot be recorded without a lane count, and a count is never made up. Write in `note` what is clear.
+
+**Exits and merges**
+
+- A clearly marked exit lane is a lane. Unmarked widening at an exit is not.
+- Identify merging traffic separately from lanes: a vehicle driving on additional width does not show that there is a lane there.
+- Where the markings do not support a defensible lane count, the kind is `uncertain`.
+
+**Certainty**
+
+| Value       | Recorded as                            | Use when                                                                                   |
+| ----------- | -------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `certain`   | `certainty` `certain` (the default)    | lane count and occupied lane are both visually clear                                       |
+| `probable`  | `certainty` `probable`, only `in_lane` | visible evidence supports one count and one occupied lane, with a minor ambiguity left     |
+| `uncertain` | `kind` `uncertain`, no lane numbers    | competing interpretations of the count or of the occupied lane cannot be resolved visually |
+
+A lane change or straddling that is not clear enough for `certain` is `uncertain`. Doubt about the count alone is enough for `uncertain` if more than one count remains plausible.
+
+`section` describes the place (`road_transition`, `ramp`, `merge` and so on) and is chosen independently of the certainty.
 
 ### Own labels of P first (user)
 
@@ -264,7 +299,8 @@ After the session:
 
 ## Known limitations
 
-- How well Claude reads the lane from a chase camera has not been established. P is the only direct comparison with unprompted human labels, and it is short.
+- How well Claude reads the lane from a chase camera has not been established. P is the only direct comparison with unprompted human labels, it is short, and it was labelled before the [lane count and certainty rules](#lane-count-and-certainty-rules) were revised.
+- Where road width is unmarked, the lane count may not be readable. Such time is `uncertain` and not scored, so results say nothing about it.
 - Most intervals of the later drives are not reviewed by a person, and the reviewer sees the label being judged.
 - A user who drove and reviews is not blind to their own driving.
 - Lane numbering of a prediction relies on the package's lane directions and R1's travel direction.
