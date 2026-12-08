@@ -1,6 +1,6 @@
 # Independent lane validation: test plan (phase R2.3)
 
-**Status: prepared, not performed. Nothing has been recorded and no accuracy is known.** Each recording session needs its own authorization. This plan does not give it.
+**Status: prepared, not performed. No calibration or evaluation drive has been recorded and no accuracy is known.** Each recording session needs its own authorization. This plan does not give it.
 
 The question to answer: **does RoadPilot assign the lane the truck is really in?** Producing an assignment is not enough.
 
@@ -267,35 +267,58 @@ cargo run --release --example evaluate_lanes -- --package <package> --labels <al
 
 ## Recording-session checklist
 
-Before the session:
+For every drive; `C1` is written out here. Recordings, videos, hashes and timing values are kept outside the repository **and outside the review folder**, except the copy of the video that is labelled.
+
+### Before the recording (can be checked without driving)
 
 - [ ] Written authorization for this session: who, when, which drives.
-- [ ] ATS version noted; no game update between package build and recording; map mods off.
-- [ ] Map package built from this version; content id noted.
-- [ ] RoadPilot built; commit noted.
-- [ ] Telemetry plugin in place; Input SDK plugin not needed.
-- [ ] Split table filled with the intended roads.
-- [ ] Recorder: constant 60 fps, MKV, game picture only; no microphone or personal windows in the picture.
-- [ ] Game: chase camera, route advisor and GPS map hidden, stable frame rate of at least 30 fps.
+- [ ] Trial drive P passed `--markers` (complete, valid timing, six pause changes) and the lanes are readable in its video with the camera used for the drives. The [comparison with the user's own labels](#own-labels-of-p-first-user) is written down and the method is accepted.
+- [ ] [Acceptance criteria](#acceptance-criteria-proposal-to-be-confirmed-before-recording) confirmed.
+- [ ] Intended roads of all drives written down; evaluation drives share no road with C1 or C2.
+- [ ] ATS version noted; map mods off. Map package of schema 1.2 built from this version, content id noted; no game update afterwards.
+- [ ] RoadPilot built from a noted commit. `ROADPILOT_TELEMETRY_RECORD` is not set permanently.
+- [ ] Game plugin folder: the RoadPilot telemetry plugin is present; the RoadPilot input plugin (RoadPilot-SDK) is absent. Any controller or input plugin of other software is noted and removed or its application kept closed. RoadPilot cannot tell whether other software sends input.
+- [ ] No live output exists in the noted commit: [control.md](control.md) describes dry run as the only mode, with no pipe port and no setting that enables transmission.
+- [ ] Stage F (real steering) is still locked. This is an approval gate of the project, not a setting that a tool can show; confirm that no approval has been given.
+- [ ] Recorder (OBS): constant 60 fps, MKV, game picture only, no microphone, destination folder noted, enough free disk space (check the size with a one-minute trial).
 - [ ] SHA-256 of the labelling instructions and scripts noted, as they are not versioned here.
-- [ ] Trial drive P passed `--markers` (complete, valid timing, six pause changes) and the lanes are readable in its video.
 
-For every drive:
+### During the recording
 
 - [ ] Start the video.
-- [ ] Start RoadPilot with a new file: `$env:ROADPILOT_TELEMETRY_RECORD = "<folder>\E1.jsonl"; .\src-tauri\target\release\roadpilot.exe`
-- [ ] Start ATS; RoadPilot shows live telemetry; Control stays in dry run and disarmed.
-- [ ] Standing: two pause markers.
-- [ ] Drive.
+- [ ] In a new PowerShell, from the repository: `$env:ROADPILOT_TELEMETRY_RECORD = "<folder>\C1.jsonl"; .\src-tauri\target\release\roadpilot.exe`. The file must be new: an existing file is not overwritten and nothing is recorded.
+- [ ] `C1.jsonl` exists and, once the game runs, grows.
+- [ ] Start ATS; RoadPilot shows live telemetry.
+- [ ] Control section, before driving: **Dry Run**, supervisor state **Disabled**. Do not press Arm or Activate. If it shows anything else, stop the session.
+- [ ] Game: chase camera, route advisor and GPS map hidden, stable frame rate of at least 30 fps.
+- [ ] Standing: two [pause markers](#markers).
+- [ ] Drive by the [test-drive checklist](#test-drive-checklist-while-driving).
 - [ ] Standing: one pause marker.
-- [ ] Close ATS, then RoadPilot, then stop the video.
-- [ ] Run `--markers`; keep or discard.
+- [ ] Close ATS, then RoadPilot (close the window, so that the recording gets its `end` record), then stop the video.
 
-After the session:
+### After the recording
 
-- [ ] Remove the `ROADPILOT_TELEMETRY_RECORD` variable.
-- [ ] Copy videos and recordings to a backup; work on copies.
-- [ ] Nothing from the session is committed: recordings, videos, labels, reports and packages stay local.
+Files and checks:
+
+- [ ] Remove the variable: `Remove-Item Env:ROADPILOT_TELEMETRY_RECORD`.
+- [ ] The video and `C1.jsonl` exist, are not empty, and the video plays to its end. Name the video `C1.mkv`.
+- [ ] `Get-FileHash -Algorithm SHA256 <C1.mkv>, <C1.jsonl>`; note both. Copy both to a backup, write-protect the originals and work on copies.
+- [ ] From `src-tauri`: `cargo run --release --example evaluate_lanes -- --markers <C1.jsonl>`; keep the output. Keep or discard by [gaps and duplicates](#gaps-and-duplicates).
+- [ ] No supervisor transition and no refused command was recorded. This must print nothing: `Select-String -Path <C1.jsonl> -Pattern '"event":"(transition|commandRejected)"'`. It describes RoadPilot only, not other software.
+
+Labelling, review and freeze:
+
+- [ ] Copy only the video into the review folder as `videos\C1.mkv`.
+- [ ] Start a new labelling session with the review folder as its only folder; not a resumed one, and with no saved memory from earlier sessions. It labels, writes `C1.markers.txt` and runs `labels.ps1 check C1` and `review-list C1`.
+- [ ] Review the listed intervals against the video and enter the [verdicts](#review-and-disagreements). Save the CSV with semicolons and the column names in the first line. The labelling session resolves disagreements.
+- [ ] `labels.ps1 freeze C1`, then `labels.ps1 report C1`.
+
+Synchronization, then use:
+
+- [ ] Check the positions in `C1.markers.txt` in the video. Compute the six offsets, their median, spread and drift by [Synchronization](#markers); do not give them to the labelling session.
+- [ ] Write them to a timing file, such as `{"C1": {"fnv64": "...", "split": "calibration", "authorization": "...", "labelClockOffsetS": 0.0}}`. Later, `labels.ps1 build -Sync <timing.json> -Out <calibration.json>` combines the frozen files named in it; the frozen files are not changed.
+- [ ] C1 is calibration only, never evaluation data. No lane output of it is produced until all drives are frozen ([order](#calibration-then-evaluation)).
+- [ ] Nothing from the session is committed.
 
 ## Known limitations
 
