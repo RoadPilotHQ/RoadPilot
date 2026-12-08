@@ -25,7 +25,7 @@ Claude's labels are **initial visual labels**, not independently verified ground
 | 3. Lane assigner predictions | R1 output and the map's lane centres | nobody who labels or reviews                |
 | 4. Evaluation results        | `evaluate_lanes`, from 1 and 3       | produced after 1 is frozen                  |
 
-The labelling session receives only the screen recordings, the labelling instructions and the label template (with the frame and label scripts). It must not access RoadPilot predictions, telemetry, map packages or LaneTable data, and the in-game route advisor and GPS map are hidden in the recording. An AI session that has worked with the map or the results must not write labels: each labelling session is new, started in a separate review folder outside the repository, one session per drive. This separation rests on the instructions given to the session; it is not technically enforced.
+The labelling session receives only the screen recordings, the labelling instructions and the label template (with the frame and label scripts). It must not access RoadPilot predictions, telemetry, map packages or LaneTable data, and the in-game route advisor and GPS map are hidden in the recording. An AI session that has worked with the map or the results must not write labels: each labelling session is new, started in a separate review folder outside the repository, and works on one drive only; a long drive may take [several sessions](#several-labelling-sessions-for-one-drive). This separation rests on the instructions given to the session; it is not technically enforced.
 
 The user reviews without looking at any RoadPilot prediction.
 
@@ -47,7 +47,8 @@ No further software is needed. The Input SDK plugin is not used.
 
 | Drive | Split       | Content                                                               | Length    |
 | ----- | ----------- | --------------------------------------------------------------------- | --------- |
-| P     | not used    | trial: camera, sync markers, timing check, labelling quality          | 5 min     |
+| P     | not used    | first trial: video only, no pause markers; its labels are frozen      | 1 min     |
+| P2    | not used    | [trial](#trial-drive-p2): camera, sync markers, timing, labelling     | 5 min     |
 | C1    | calibration | freeway with 2 and 3 lanes per direction, lane changes, curves        | 15–20 min |
 | C2    | calibration | two-sided roads, 2 lanes per direction, junction approaches and exits | 15 min    |
 | E1    | evaluation  | **other** freeway with 3 and, where available, 4 lanes; lane changes  | 20 min    |
@@ -126,7 +127,7 @@ Pausing the game is visible on screen and in the telemetry. With the truck **sta
 1. At the start of each drive: pause for about 5 s, resume, wait 10 s, pause again for about 5 s, resume.
 2. At the end: stop, pause for about 5 s, resume.
 
-That gives six events. Then, per drive:
+That gives three marker pauses with six events. Then, per drive:
 
 ```powershell
 cargo run --release --example evaluate_lanes -- --markers <drive.jsonl>
@@ -134,9 +135,29 @@ cargo run --release --example evaluate_lanes -- --markers <drive.jsonl>
 
 It reads only the recording and prints its checksum, its completeness and every pause change with `atS` (first frame in the new state) and `previousFrameS`. The game changed state between the two.
 
-3. The video position `v` of each event is the first frame that shows the pause menu (or no longer shows it). The labelling session notes these positions in `<drive>.markers.txt`; the user checks them in the video.
-4. For each event, `offset = atS - v`.
-5. `labelClockOffsetS` is the median of the six offsets. Write down all six and their **spread** (largest minus smallest), and the difference between the start and end offsets (drift).
+3. The video position `v` of an event is the first frame that shows the pause menu (or no longer shows it). The labelling session notes **every** pause it sees in `<drive>.markers.txt`, without choosing; the user checks the positions in the video.
+4. Find the [marker pauses](#which-pause-changes-are-markers).
+5. For each of the six marker events, `offset = atS - v`.
+6. `labelClockOffsetS` is the median of the six offsets. Write down all six, their **spread** (largest minus smallest) and the [drift](#spread-and-drift).
+
+### Which pause changes are markers
+
+`--markers` lists every change, so it normally shows **more than six**. In the recordings made before this plan, the first change was a resume, because the recording starts while the game is still paused, and the last was a pause when the game was left.
+
+- A **complete pause** is a change to paused followed by a change back. Only complete pauses count. A first change that is a resume and a last change that is a pause are ignored.
+- In the video, a complete pause is the game world being interrupted by a pause screen and shown again, after the truck has first appeared. Main menu and loading screens before that are not counted.
+- Telemetry and video must show the same number of complete pauses. They are paired in order. A pause that only one of them shows is looked for in the video where the telemetry puts it; if the two still differ, the drive is discarded.
+- The markers are the **first two** and the **last** complete pause, each with the truck standing.
+- **Fewer than three** complete pauses: the drive is discarded. No offset is computed from a part of the markers.
+- **Additional** complete pauses are ignored for the offset only if they lie between the second start marker and the end marker and appear in both telemetry and video. Note their `atS` and `v` with the six offsets, and label them `excluded`.
+- A pause before the second start marker is finished, or after the end marker, makes the choice ambiguous: the drive is discarded. If it happens before driving off, close everything and start again with new files.
+
+### Spread and drift
+
+- **Spread** = largest minus smallest of the six offsets.
+- **Drift** = median of the two end offsets minus median of the four start offsets, in seconds with its sign.
+
+Drift is reported and has no limit of its own: both medians lie between the smallest and the largest offset, so its size can never exceed the spread, which is limited below.
 
 The offsets are computed by the user and are never given to a labelling session.
 
@@ -148,7 +169,18 @@ If the spread is above 0.5 s, find the cause before the drive is evaluated; if i
 - **Duplicate frames:** the recorder writes a session and sequence once. `duplicateFrames` should be 0.
 - **Equal timestamps** (`duplicateTimes`): both frames get the same label. R1 rejects frames out of order.
 - **Start and end:** the recording starts with RoadPilot and ends with an `end` record when RoadPilot is closed.
-- **Discard a drive** if `complete` is false, `lossRecords` is not 0, `timesOutOfOrder` is not 0, or `framesWithValidTiming` is far below `frames`. A `feedLost` during driving needs an explanation.
+- **Discard a drive** if `complete` is false, `lossRecords` is not 0, `timesOutOfOrder` is not 0, or the [timing coverage](#timing-coverage) is too low. A `feedLost` during driving needs an explanation.
+
+### Timing coverage
+
+**Required:** `framesWithValidTiming / frames` at least 0.999 over the whole recording, that is `framesWithValidTiming * 1000 >= frames * 999`. A recording without frames fails.
+
+- Numerator: recorded frames whose timing is marked valid. Denominator: all recorded frames, paused ones included. Both are printed by `--markers`.
+- A frame with missing or rejected stamps counts in the denominator only. Frames that never reached the recording are in neither; they show in `missingSequences`.
+- Effect of an invalid frame: R1 does not report it as `matched`, so no lane is assigned, and the lane has to be confirmed again over the confirmation distance. It lowers coverage and cannot by itself produce a wrong lane.
+- The limit still allows about 1 s of invalid frames in a 20 minute drive and 0.3 s in 5 minutes. Scattered single frames cost more coverage than one block of the same size, because each one restarts the confirmation.
+- Basis: the 11 earlier ATS recordings made with a plugin that sends frame timing (75,609 frames) had valid timing on every frame. The margin below 1 is a rule of this plan, not a measured failure limit.
+- There is no limit for single sections: `--markers` gives totals only, so a short block could fall on one manoeuvre unnoticed.
 
 ### What is not known
 
@@ -203,15 +235,31 @@ A lane change or straddling that is not clear enough for `certain` is `uncertain
 
 `section` describes the place (`road_transition`, `ramp`, `merge` and so on) and is chosen independently of the certainty.
 
-### Own labels of P first (user)
+### Several labelling sessions for one drive
 
-Before opening Claude's labels or the review list of P, the user labels a few minutes of P alone, from the video. Comparing the two shows how well the visual labelling works with this camera. Write down the compared time and the differences, and decide before the other drives are labelled whether this method is used.
+A drive may be labelled by several new sessions **one after the other**. Parallel sessions are not supported: there is no tool to merge label files.
+
+- All sessions use the same instructions, scripts, template and model. Compare the SHA-256 of the instructions and scripts before each session.
+- All write to the same `<drive>.json`. Times are video positions of the original recording, never relative to a session.
+- Each session adds its segments to `<drive>.reviewed.csv` with the columns `from_s,to_s,session` (session 1, 2, 3 and so on). This records the boundaries. A session starts exactly where the last segment ends. It may look at earlier frames for context, without adding them again.
+- A label that continues across a boundary is extended, not started again.
+- Review list, human review and freeze happen once, on the complete drive. Before `review-list`, `labels.ps1 report <drive>` must show `notReviewedMs: 0` and validation passed.
+
+The scripts do not enforce this. `report` counts overlapping segments once, so it does not show duplicated work, and `review-list` and `freeze` accept an incomplete drive. This command, run in the review folder, must print only the end position, which is the length of the video:
+
+```powershell
+$e = 0; Import-Csv labels\<drive>.reviewed.csv | Sort-Object { [double]$_.from_s } | ForEach-Object { if ([double]$_.from_s -ne $e) { "gap or overlap at $($_.from_s), expected $e" }; $e = [double]$_.to_s }; "ends at $e"
+```
+
+### Own labels of P2 first (user)
+
+Before opening Claude's labels or the review list of P2, the user labels a few minutes of P2 alone, from the video. Comparing the two shows how well the visual labelling works with this camera. Write down the compared time and the differences, and decide before the other drives are labelled whether this method is used.
 
 ### Review sample
 
 The label script chooses the intervals, so that neither labeller nor reviewer picks them:
 
-- **P:** all intervals.
+- **Trial drives (P, P2):** all intervals. The script does this only for the name `P`. For `P2` it draws a sample, so the user adds a row with the same columns for every other interval before the review; `report` must then show `humanReviewed` equal to `intervals`.
 - **Later drives:** all `uncertain` intervals, and about one tenth of each of three groups of the others: lane changes; road transitions and junctions (`road_transition`, `junction_approach`, `junction`, `junction_exit`); all other intervals. Each group that is not empty gives at least one.
 
 Time without a label is not part of the sample.
@@ -231,7 +279,7 @@ Time without a label is not part of the sample.
 
 ### Combined file for the tool
 
-Only after labelling is complete does the user build the combined evaluation JSON from the frozen files and a separate synchronization metadata file, kept outside the review folder, with `fnv64`, `split`, `authorization` and `labelClockOffsetS` per drive. The frozen files are not changed. P is never included.
+Only after labelling is complete does the user build the combined evaluation JSON from the frozen files and a separate synchronization metadata file, kept outside the review folder, with `fnv64`, `split`, `authorization` and `labelClockOffsetS` per drive. The frozen files are not changed. P and P2 are never included.
 
 ## Calibration, then evaluation
 
@@ -262,7 +310,7 @@ cargo run --release --example evaluate_lanes -- --package <package> --labels <al
 
 - Main criterion: **no wrong assignment** among certain open-road frames of the evaluation drives (`evaluation.openRoad.assignedWrong` = 0), with a non-zero number of comparable assigned frames in each of A1 and A2.
 - Reported without a threshold: coverage, frames not comparable and why, results by section, lane count, spacing and road type, lane change behaviour, stability, off-lane behaviour.
-- The comparison is against Claude's initial visual labels after sample review. State the number of reviewed intervals and disagreements, and the result of the comparison on P, beside every result.
+- The comparison is against Claude's initial visual labels after sample review. State the number of reviewed intervals and disagreements, and the result of the comparison on P2, beside every result.
 - Zero wrong frames in these drives would describe these drives. It would not prove an accuracy for other roads, trucks or game versions, and would not permit any use for control.
 
 ## Recording-session checklist
@@ -272,7 +320,7 @@ For every drive; `C1` is written out here. Recordings, videos, hashes and timing
 ### Before the recording (can be checked without driving)
 
 - [ ] Written authorization for this session: who, when, which drives.
-- [ ] Trial drive P passed `--markers` (complete, valid timing, six pause changes) and the lanes are readable in its video with the camera used for the drives. The [comparison with the user's own labels](#own-labels-of-p-first-user) is written down and the method is accepted.
+- [ ] [Trial drive P2](#trial-drive-p2) passed, and the method is accepted.
 - [ ] [Acceptance criteria](#acceptance-criteria-proposal-to-be-confirmed-before-recording) confirmed.
 - [ ] Intended roads of all drives written down; evaluation drives share no road with C1 or C2.
 - [ ] ATS version noted; map mods off. Map package of schema 1.2 built from this version, content id noted; no game update afterwards.
@@ -291,9 +339,9 @@ For every drive; `C1` is written out here. Recordings, videos, hashes and timing
 - [ ] Start ATS; RoadPilot shows live telemetry.
 - [ ] Control section, before driving: **Dry Run**, supervisor state **Disabled**. Do not press Arm or Activate. If it shows anything else, stop the session.
 - [ ] Game: chase camera, route advisor and GPS map hidden, stable frame rate of at least 30 fps.
-- [ ] Standing: two [pause markers](#markers).
+- [ ] Standing: two [pause markers](#markers). No other pause before they are done.
 - [ ] Drive by the [test-drive checklist](#test-drive-checklist-while-driving).
-- [ ] Standing: one pause marker.
+- [ ] Standing: one pause marker. No further pause with a resume after it.
 - [ ] Close ATS, then RoadPilot (close the window, so that the recording gets its `end` record), then stop the video.
 
 ### After the recording
@@ -303,26 +351,48 @@ Files and checks:
 - [ ] Remove the variable: `Remove-Item Env:ROADPILOT_TELEMETRY_RECORD`.
 - [ ] The video and `C1.jsonl` exist, are not empty, and the video plays to its end. Name the video `C1.mkv`.
 - [ ] `Get-FileHash -Algorithm SHA256 <C1.mkv>, <C1.jsonl>`; note both. Copy both to a backup, write-protect the originals and work on copies.
-- [ ] From `src-tauri`: `cargo run --release --example evaluate_lanes -- --markers <C1.jsonl>`; keep the output. Keep or discard by [gaps and duplicates](#gaps-and-duplicates).
+- [ ] From `src-tauri`: `cargo run --release --example evaluate_lanes -- --markers <C1.jsonl>`; keep the output. Keep or discard by [gaps and duplicates](#gaps-and-duplicates), [timing coverage](#timing-coverage) and the [marker pauses](#which-pause-changes-are-markers).
 - [ ] No supervisor transition and no refused command was recorded. This must print nothing: `Select-String -Path <C1.jsonl> -Pattern '"event":"(transition|commandRejected)"'`. It describes RoadPilot only, not other software.
 
 Labelling, review and freeze:
 
 - [ ] Copy only the video into the review folder as `videos\C1.mkv`.
-- [ ] Start a new labelling session with the review folder as its only folder; not a resumed one, and with no saved memory from earlier sessions. It labels, writes `C1.markers.txt` and runs `labels.ps1 check C1` and `review-list C1`.
+- [ ] Start a new labelling session with the review folder as its only folder; not a resumed one, and with no saved memory from earlier sessions. It labels and writes `C1.markers.txt`; [further sessions](#several-labelling-sessions-for-one-drive) continue if needed.
+- [ ] When the whole video is covered: `labels.ps1 check C1`, `report C1` (`notReviewedMs: 0`), the coverage command, then `review-list C1`.
 - [ ] Review the listed intervals against the video and enter the [verdicts](#review-and-disagreements). Save the CSV with semicolons and the column names in the first line. The labelling session resolves disagreements.
 - [ ] `labels.ps1 freeze C1`, then `labels.ps1 report C1`.
 
 Synchronization, then use:
 
-- [ ] Check the positions in `C1.markers.txt` in the video. Compute the six offsets, their median, spread and drift by [Synchronization](#markers); do not give them to the labelling session.
+- [ ] Check the positions in `C1.markers.txt` in the video. Compute the six offsets, their median, [spread and drift](#spread-and-drift); do not give them to the labelling session.
 - [ ] Write them to a timing file, such as `{"C1": {"fnv64": "...", "split": "calibration", "authorization": "...", "labelClockOffsetS": 0.0}}`. Later, `labels.ps1 build -Sync <timing.json> -Out <calibration.json>` combines the frozen files named in it; the frozen files are not changed.
 - [ ] C1 is calibration only, never evaluation data. No lane output of it is produced until all drives are frozen ([order](#calibration-then-evaluation)).
 - [ ] Nothing from the session is committed.
 
+### Trial drive P2
+
+P is a short video without markers or telemetry; it stays frozen and unchanged. P2 repeats the trial completely and is never used for calibration or evaluation. It needs its own written authorization.
+
+The checklist above applies with `P2` for `C1`, except the items on P2 itself, acceptance criteria, intended roads, map package and timing file. In addition:
+
+- About 5 minutes in one continuous video, with one start of RoadPilot: `P2.mkv` and `P2.jsonl` from the same session.
+- **Chase camera for the whole video**, with no change of view. Include stretches with 2 and 3 lanes and at least one lane change, where the road allows.
+- **Exactly three complete pauses**, the markers. With any other pause, repeat the trial under a new name.
+- Both files saved, hashed and backed up as above.
+
+P2 passes when all of these hold:
+
+1. `--markers`: `complete` true, `lossRecords` 0, `timesOutOfOrder` 0, any `feedLost` during driving explained, [timing coverage](#timing-coverage) met, exactly three complete pauses.
+2. Synchronization: spread at most 0.5 s, or above it with the cause found; never above 1 s.
+3. The lanes are readable in the video.
+4. The [user's own labels](#own-labels-of-p2-first-user) are compared with Claude's, the differences written down, and the user accepts the method.
+
+P2 labels are frozen like any other, with [all intervals reviewed](#review-sample).
+
 ## Known limitations
 
-- How well Claude reads the lane from a chase camera has not been established. P is the only direct comparison with unprompted human labels, it is short, and it was labelled before the [lane count and certainty rules](#lane-count-and-certainty-rules) were revised.
+- How well Claude reads the lane from a chase camera has not been established. The trial drives are the only direct comparison with unprompted human labels and are short; P was labelled before the [lane count and certainty rules](#lane-count-and-certainty-rules) were revised.
+- Several labelling sessions of one drive may judge alike cases differently. The label file does not say which session wrote a label; only the time segments do.
 - Where road width is unmarked, the lane count may not be readable. Such time is `uncertain` and not scored, so results say nothing about it.
 - Most intervals of the later drives are not reviewed by a person, and the reviewer sees the label being judged.
 - A user who drove and reviews is not blind to their own driving.
