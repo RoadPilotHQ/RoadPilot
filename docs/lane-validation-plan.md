@@ -243,13 +243,11 @@ A drive may be labelled by several new sessions **one after the other**. Paralle
 - All write to the same `<drive>.json`. Times are video positions of the original recording, never relative to a session.
 - Each session adds its segments to `<drive>.reviewed.csv` with the columns `from_s,to_s,session` (session 1, 2, 3 and so on). This records the boundaries. A session starts exactly where the last segment ends. It may look at earlier frames for context, without adding them again.
 - A label that continues across a boundary is extended, not started again.
-- Review list, human review and freeze happen once, on the complete drive. Before `review-list`, `labels.ps1 report <drive>` must show `notReviewedMs: 0` and validation passed.
+- Review list, human review and freeze happen once, on the complete drive.
 
-The scripts do not enforce this. `report` counts overlapping segments once, so it does not show duplicated work, and `review-list` and `freeze` accept an incomplete drive. This command, run in the review folder, must print only the end position, which is the length of the video:
+`review-list` and `freeze` refuse to run unless the segments cover the video from 0 to its end with **no gap and no overlap**, compared in whole milliseconds. They also refuse overlapping or reversed label intervals and intervals or segments that end more than 0.1 s after the video. The output names the boundaries; nothing is repaired or merged. Time without a label, such as the guard time, is allowed; `report` lists it as `unlabelledMs` and shows `coverage`.
 
-```powershell
-$e = 0; Import-Csv labels\<drive>.reviewed.csv | Sort-Object { [double]$_.from_s } | ForEach-Object { if ([double]$_.from_s -ne $e) { "gap or overlap at $($_.from_s), expected $e" }; $e = [double]$_.to_s }; "ends at $e"
-```
+The scripts cannot tell whether a later session changed an earlier label, or whether a listed segment was really looked at.
 
 ### Own labels of P2 first (user)
 
@@ -259,7 +257,7 @@ Before opening Claude's labels or the review list of P2, the user labels a few m
 
 The label script chooses the intervals, so that neither labeller nor reviewer picks them:
 
-- **Trial drives (P, P2):** all intervals. The script does this only for the name `P`. For `P2` it draws a sample, so the user adds a row with the same columns for every other interval before the review; `report` must then show `humanReviewed` equal to `intervals`.
+- **Trial drives:** all intervals. The script treats the names `P`, `P2`, `P3` and so on, also with one letter such as `P2b`, as trial drives. P2 needs a full human review.
 - **Later drives:** all `uncertain` intervals, and about one tenth of each of three groups of the others: lane changes; road transitions and junctions (`road_transition`, `junction_approach`, `junction`, `junction_exit`); all other intervals. Each group that is not empty gives at least one.
 
 Time without a label is not part of the sample.
@@ -269,6 +267,8 @@ Time without a label is not part of the sample.
 1. The user watches each listed interval and enters `agree` or `disagree` in the CSV.
 2. Claude re-examines every disagreement in the video and writes the outcome in `resolution`. If the picture does not settle it, the label becomes `uncertain`.
 3. A label is never changed without a recorded disagreement, and never to agree with RoadPilot.
+
+`freeze` refuses while any listed interval has no `agree` or `disagree`, a disagreement has no resolution, or a listed row was removed. On a trial drive, later versions too may change only intervals with a recorded disagreement. `report` shows `intervals`, `reviewRequired`, `humanReviewed`, `unresolved` and `disagreements`.
 
 ### Freeze
 
@@ -358,7 +358,7 @@ Labelling, review and freeze:
 
 - [ ] Copy only the video into the review folder as `videos\C1.mkv`.
 - [ ] Start a new labelling session with the review folder as its only folder; not a resumed one, and with no saved memory from earlier sessions. It labels and writes `C1.markers.txt`; [further sessions](#several-labelling-sessions-for-one-drive) continue if needed.
-- [ ] When the whole video is covered: `labels.ps1 check C1`, `report C1` (`notReviewedMs: 0`), the coverage command, then `review-list C1`.
+- [ ] When the whole video is covered: `labels.ps1 check C1`, then `review-list C1`, which also checks the coverage.
 - [ ] Review the listed intervals against the video and enter the [verdicts](#review-and-disagreements). Save the CSV with semicolons and the column names in the first line. The labelling session resolves disagreements.
 - [ ] `labels.ps1 freeze C1`, then `labels.ps1 report C1`.
 
