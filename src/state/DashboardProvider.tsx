@@ -18,11 +18,23 @@ import type {
   Preferences,
   UnitPreference,
 } from '@/domain/types'
+import type { LogEntry } from '@/domain/eventLog'
 import type { PathTrace } from '@/domain/path'
+import { createEventLogStore, type EventLogStore } from './eventLogStore'
 import { createPathStore } from './pathStore'
 import { loadPreferences, savePreferences } from './preferences'
 
 const PathContext = createContext<PathTrace | null>(null)
+const EventLogContext = createContext<{ log: readonly LogEntry[]; store: EventLogStore } | null>(
+  null,
+)
+
+/** The session event log and a way to clear it. */
+export function useEventLog(): { log: readonly LogEntry[]; clear: () => void } {
+  const ctx = useContext(EventLogContext)
+  if (!ctx) throw new Error('useEventLog must be used inside <DashboardProvider>')
+  return { log: ctx.log, clear: ctx.store.clear }
+}
 
 /** The truck's traveled path in the current game (see `domain/path.ts`). */
 export function usePathTrace(): PathTrace {
@@ -57,6 +69,10 @@ export function DashboardProvider({
   const pathStore = useMemo(() => createPathStore(source), [source])
   useEffect(() => pathStore.attach(), [pathStore])
   const path = useSyncExternalStore(pathStore.subscribe, pathStore.getTrace)
+  const logStore = useMemo(() => createEventLogStore(source), [source])
+  useEffect(() => logStore.attach(), [logStore])
+  const log = useSyncExternalStore(logStore.subscribe, logStore.getLog)
+  const logValue = useMemo(() => ({ log, store: logStore }), [log, logStore])
 
   const update = useCallback((change: (prev: Preferences) => Preferences) => {
     setPreferences((prev) => {
@@ -85,7 +101,9 @@ export function DashboardProvider({
 
   return (
     <DashboardContext.Provider value={value}>
-      <PathContext.Provider value={path}>{children}</PathContext.Provider>
+      <PathContext.Provider value={path}>
+        <EventLogContext.Provider value={logValue}>{children}</EventLogContext.Provider>
+      </PathContext.Provider>
     </DashboardContext.Provider>
   )
 }

@@ -1386,3 +1386,201 @@ button:focus-visible {
     min-width: 0;
   }
 }
+
+/* Truck on the road map */
+.truck-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.truck-trail {
+  fill: none;
+  stroke: var(--orange);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.55;
+}
+
+.truck-halo {
+  fill: rgb(232 121 46 / 22%);
+}
+
+.truck-arrow {
+  fill: var(--orange);
+  stroke: #fff;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.truck-old .truck-halo,
+.truck-old.truck-halo {
+  fill: rgb(119 113 106 / 18%);
+}
+
+.truck-old .truck-arrow {
+  fill: var(--text-muted);
+}
+
+.truck-trail.truck-old {
+  stroke: var(--text-muted);
+}
+
+/* Vehicle view */
+.truck-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.truck-figure {
+  width: 100%;
+  max-width: 220px;
+  align-self: center;
+}
+
+.truck-ring {
+  fill: var(--bg-secondary);
+  stroke: var(--border);
+  stroke-width: 2;
+}
+
+.truck-north {
+  fill: var(--orange);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.truck-north-mark {
+  fill: var(--orange);
+}
+
+.truck-chassis {
+  fill: #5d564d;
+}
+
+.truck-cab {
+  fill: var(--orange);
+}
+
+.truck-wheel {
+  fill: var(--text);
+}
+
+.truck-figure-idle .truck-chassis,
+.truck-figure-idle .truck-cab,
+.truck-figure-idle .truck-wheel {
+  opacity: 0.35;
+}
+
+.truck-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.truck-stats dt {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.truck-stats dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.truck-status {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--green);
+}
+
+.truck-status-off {
+  color: var(--amber);
+}
+
+/* Pages */
+.driving-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(280px, 1fr);
+  gap: var(--gap);
+  align-items: start;
+}
+
+.driving-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap);
+  flex-wrap: wrap;
+}
+
+.log-list,
+.feature-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.log-entry,
+.feature {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.log-entry time {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 80px;
+}
+
+.log-error span {
+  color: var(--red);
+}
+
+.log-actions {
+  margin-top: 10px;
+}
+
+.feature {
+  justify-content: space-between;
+  align-items: center;
+}
+
+.feature > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.feature-implemented {
+  color: var(--green);
+}
+
+.feature-partial,
+.feature-dryRun {
+  color: var(--amber);
+}
+
+.feature-planned {
+  color: var(--text-muted);
+}
+
+@media (max-width: 1100px) {
+  .driving-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -2,7 +2,7 @@
 
 RoadPilot can show the real ETS2 and ATS road network from a **RoadPilot-Map package** that the user generates from their own game installation. The map is for **display only**: nothing in it is used by control, and it is never a basis for steering.
 
-> **Status (Phase 2.4C):** package selection, validation, background loading, display data, binary tiles and the road map view in the dashboard are implemented and tested with synthetic packages and a synthetic test map; real ETS2 and ATS packages load in an opt-in test. Telemetry positions are **not** placed on the map (see [Coordinates](#coordinates)).
+> **Status (Phase 2.4C):** package selection, validation, background loading, display data, binary tiles and the road map view in the dashboard are implemented and tested with synthetic packages and a synthetic test map; real ETS2 and ATS packages load in an opt-in test. The truck is drawn from the live telemetry position with its heading and a short trail (see [Truck on the map](#truck-on-the-map) and [Coordinates](#coordinates)). The alignment is checked for ATS in one region only and not verified for ETS2.
 
 ## Getting a package
 
@@ -117,9 +117,22 @@ A WebGL 2 prototype of the road renderer, compared with this Canvas 2D painter o
 
 For checks in a plain browser there is a **synthetic test map** (`src/dev/syntheticMap.ts`): generated roads, no game data, labelled "Synthetic test map" in the dashboard. It is used only by the Vite dev server with `?syntheticMap` and is not part of the production build.
 
+## Truck on the map
+
+The road map draws the truck as an arrow with its heading and the newest part of the traveled path as a trail, using the telemetry position **unchanged**: map and telemetry share one convention (X east, Z south), and no transformation exists (ADR-002).
+
+| Situation                                                                      | What the map shows                                                                         |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| Live telemetry of the map's game, link current (also while the game is paused) | Orange arrow and trail                                                                     |
+| Link interrupted or stale                                                      | Grey arrow at the **last known** position, with its age. The vehicle view hides all values |
+| Demo data, no position, or telemetry of the other game                         | No truck                                                                                   |
+| Truck outside the visible part                                                 | No arrow; **Locate truck** centres the view                                                |
+
+A badge beside the map states how well the position fits the map: **ATS** "checked in one region only", **ETS2** "not verified". The drawn position is a display. It is never used by control, localization or any steering decision, and a position that looks right on the map is **not** a lane position (road geometry is estimated, see [localization.md](localization.md)). Implemented in `src/domain/truckMarker.ts` and `src/ui/navigation/TruckMarkerLayer.tsx`.
+
 ## Coordinates
 
-Map positions are drawn in the package's own coordinates (X east, Z south, ÷256 world units; the physical unit is unconfirmed, RoadPilot-Map T3). Telemetry positions are **not** drawn on the map. An offline comparison in the Phase 2.4 audit found ATS telemetry and the ATS package consistent without transformation in one region of about 2 × 3 km; ETS2 is unverified. Placing the truck or its path on the map needs a separate verification and decision (Phase 2.4D). The Phase 2.4D B0 audit (rechecked figures, verification matrix, recommendation) is [ADR-002](architecture/ADR-002-coordinate-system.md); rendering and data formats are [ADR-003](architecture/ADR-003-map-rendering.md) and [ADR-004](architecture/ADR-004-map-data-formats.md).
+Map positions are drawn in the package's own coordinates (X east, Z south, ÷256 world units; the physical unit is unconfirmed, RoadPilot-Map T3). The telemetry position is drawn on the map without any transformation (see [Truck on the map](#truck-on-the-map)). An offline comparison in the Phase 2.4 audit found ATS telemetry and the ATS package consistent without transformation in one region of about 2 × 3 km; ETS2 is unverified. Whether the agreement holds on all roads, in ETS2 and in later game versions is not verified. The Phase 2.4D B0 audit (rechecked figures, verification matrix, recommendation) is [ADR-002](architecture/ADR-002-coordinate-system.md); rendering and data formats are [ADR-003](architecture/ADR-003-map-rendering.md) and [ADR-004](architecture/ADR-004-map-data-formats.md).
 
 ## Measured
 

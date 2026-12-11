@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Minus, Plus } from 'lucide-react'
+import { LocateFixed, Minus, Plus } from 'lucide-react'
 import type { MapStatus } from '@/domain/map'
 import {
   chooseLevel,
@@ -10,11 +10,14 @@ import {
   zoomAt,
   type Viewport,
 } from '@/domain/mapViewport'
+import type { PathPoint } from '@/domain/path'
 import type { GameId } from '@/domain/types'
+import type { TruckMarker } from '@/domain/truckMarker'
 import { useVehicleFormat } from '../vehicle/format'
 import { fitCanvas, useDevicePixelRatio } from './canvasSize'
 import { useElementSize } from './PathCanvas'
 import { drawRoads, type RoadCtx } from './roadPainter'
+import { TruckMarkerLayer } from './TruckMarkerLayer'
 import { useMapTiles } from '@/state/mapTiles'
 
 export type MapMode = 'follow' | 'fit' | 'free'
@@ -25,9 +28,9 @@ const DEFAULT_FOLLOW_SCALE = 0.5
 
 /**
  * The real road network of the loaded package, north up, in the package's own coordinates.
- * The truck and its path are deliberately not drawn here: whether telemetry and map
- * coordinates agree is not verified. "Follow truck" only centres the view on the telemetry
- * position.
+ * The truck is drawn from the telemetry position only while a live position of this game
+ * exists; how well telemetry and map coordinates agree is shown as a badge (ATS: checked in one
+ * region, ETS2: not verified). "Follow truck" centres the view on the telemetry position.
  */
 export function RoadMapView({
   game,
@@ -35,6 +38,8 @@ export function RoadMapView({
   mode,
   onModeChange,
   centre,
+  marker = null,
+  trail = [],
 }: {
   game: GameId
   /** A ready map status (content id, bounds and tile sizes present). */
@@ -43,6 +48,10 @@ export function RoadMapView({
   onModeChange: (mode: MapMode) => void
   /** Telemetry position to centre on in follow mode (no marker is drawn). */
   centre: { x: number; z: number } | null
+  /** The truck to draw, or null when there is no valid live position of this game. */
+  marker?: TruckMarker | null
+  /** Recent path points drawn behind the truck. */
+  trail?: readonly PathPoint[]
 }) {
   const f = useVehicleFormat()
   const box = useRef<HTMLDivElement>(null)
@@ -181,7 +190,21 @@ export function RoadMapView({
         role="img"
         aria-label={f.t('map.canvasLabel', { game: f.t(`game.${game}`), roads: f.number(roads) })}
       />
+      {viewport && size.width > 0 && marker ? (
+        <TruckMarkerLayer viewport={viewport} size={size} marker={marker} trail={trail} />
+      ) : null}
       <div className="map-zoom" onPointerDown={(e) => e.stopPropagation()}>
+        {marker ? (
+          <button
+            type="button"
+            className="map-zoom-button"
+            aria-label={f.t('map.truck.locate')}
+            aria-pressed={following}
+            onClick={() => onModeChange('follow')}
+          >
+            <LocateFixed size={16} aria-hidden />
+          </button>
+        ) : null}
         <button
           type="button"
           className="map-zoom-button"
@@ -217,6 +240,14 @@ export function RoadMapView({
           </span>
         ) : null}
         {view.truncated ? <span className="tag">{f.t('map.truncated')}</span> : null}
+        {marker ? (
+          <span
+            className={`tag${marker.alignment === 'unverified' ? ' tag-warn' : ''}`}
+            role="note"
+          >
+            {f.t(`map.align.${marker.alignment}`)}
+          </span>
+        ) : null}
         {mode === 'follow' && !centre ? (
           <span className="tag">{f.t('map.followNoPosition')}</span>
         ) : null}

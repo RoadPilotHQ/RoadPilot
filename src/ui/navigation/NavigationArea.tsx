@@ -3,6 +3,7 @@ import { useDashboard, usePathTrace } from '@/state/DashboardProvider'
 import { useMap } from '@/state/MapProvider'
 import * as units from '@/domain/units'
 import { link } from '@/domain/vehicle'
+import { trailPoints, truckMarker } from '@/domain/truckMarker'
 import { Card, Segmented } from '../components/controls'
 import { useUnitSystem } from '../useLink'
 import { useNow } from '../vehicle/useNow'
@@ -22,8 +23,8 @@ const LEGEND_CLASSES = ['motorway', 'primary', 'local', 'rail'] as const
 /**
  * The navigation area, with two separate views:
  * - **Road map:** the real road network of the user's map package, in the package's own
- *   coordinates. The truck and its path are not drawn on it, because whether telemetry and map
- *   coordinates agree is not verified.
+ *   coordinates, with the truck drawn from the live telemetry position (alignment shown as a
+ *   badge; see `truckMarker`).
  * - **Traveled path:** the path traced from telemetry positions, in telemetry metres, not a map.
  */
 export function NavigationArea() {
@@ -73,6 +74,8 @@ export function NavigationArea() {
 
   // Centre for "Follow truck" on the map: the telemetry position of the same game only.
   const centre = trace.last && trace.game === game ? { x: trace.last.x, z: trace.last.z } : null
+  const marker = truckMarker(snapshot, trace, current, game)
+  const trail = marker ? trailPoints(trace, game) : []
   const showMap = view === 'map'
 
   return (
@@ -117,6 +120,8 @@ export function NavigationArea() {
               mode={mapMode}
               onModeChange={setMapMode}
               centre={centre}
+              marker={marker}
+              trail={trail}
             />
           ) : (
             <p className="navigation-empty">

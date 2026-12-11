@@ -72,6 +72,6 @@ describe('App', () => {
     render(<App />)
     fireEvent.click(screen.getByRole('button', { name: 'Logs' }))
     expect(screen.getByRole('button', { name: 'Logs' })).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByRole('region', { name: 'Logs' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Session log' })).toBeInTheDocument()
   })
 })

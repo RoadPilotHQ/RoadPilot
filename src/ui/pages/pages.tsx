@@ -1,6 +1,5 @@
 import { useDashboard } from '@/state/DashboardProvider'
 import { useI18n, type TranslationKey } from '@/i18n'
-import { Card } from '../components/controls'
 import { AssistanceCard } from '../dashboard/AssistanceCard'
 import { AutopilotCard } from '../dashboard/AutopilotCard'
 import { ControlCard } from '../dashboard/ControlCard'
@@ -9,11 +8,11 @@ import { CurrentJob } from '../job/CurrentJob'
 import { RouteInfo } from '../route/RouteInfo'
 import { NavigationArea } from '../navigation/NavigationArea'
 import { OverviewCards } from '../dashboard/OverviewCards'
+import { TruckView } from '../vehicle/TruckView'
 import { VehicleDashboard } from '../vehicle/VehicleDashboard'
-import type { PageId } from '../components/TopNav'
 
 /** States whether the dashboard shows live telemetry or sample data, and why. */
-function DataSourceBanner() {
+export function DataSourceBanner() {
   const { t } = useI18n()
   const { mode, connection, game, vehicle } = useDashboard().snapshot
   const params = { game: t(game ? `game.${game}` : 'game.any') }
@@ -57,23 +56,13 @@ export function DashboardPage() {
       </div>
       <VehicleDashboard />
       <div className="grid">
+        <TruckView />
         <AutopilotCard />
         <AssistanceCard />
         <DynamicsCard />
         <EnvironmentCard />
         <PositionCard />
       </div>
-    </div>
-  )
-}
-
-export function PlaceholderPage({ page }: { page: Exclude<PageId, 'dashboard'> }) {
-  const { t } = useI18n()
-  return (
-    <div className="dashboard">
-      <Card title={t(`page.${page}.title`)}>
-        <p className="note">{t('common.comingSoon')}</p>
-      </Card>
     </div>
   )
 }

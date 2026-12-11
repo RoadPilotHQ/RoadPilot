@@ -113,7 +113,7 @@ describe('road map view', () => {
     expect(nav().getByText('Road map · estimated geometry')).toBeInTheDocument()
   })
 
-  it('never puts the truck or its path on the map', async () => {
+  it('draws only the truck on the map; the path legend stays in the path view', async () => {
     const { fake, send } = setup()
     await flush()
     act(() => fake.emit(READY))
@@ -122,8 +122,11 @@ describe('road map view', () => {
     await send({ status: 'connected', game: 'ets2', data: d })
     expect(nav().queryByText('Start of trace')).not.toBeInTheDocument()
     expect(nav().queryByText('Last position and heading')).not.toBeInTheDocument()
-    expect(nav().getByText(/The truck and its path are not shown on this map/)).toBeInTheDocument()
-    expect(nav().getAllByRole('img')).toHaveLength(1)
+    expect(
+      nav().getByText(/The truck is drawn from the live telemetry position/),
+    ).toBeInTheDocument()
+    // The map canvas and the truck layer.
+    expect(nav().getAllByRole('img')).toHaveLength(2)
     // The traveled path is still there, in its own view.
     fireEvent.click(radio('Traveled path'))
     expect(nav().getByText('Start of trace')).toBeInTheDocument()
@@ -168,7 +171,7 @@ describe('road map view', () => {
     expect(Math.max(...newest.map((r) => r.x))).toBeGreaterThan(Math.max(...before.map((r) => r.x)))
   })
 
-  it('follows the truck by centring on its telemetry position, without a marker', async () => {
+  it('follows the truck by centring on its telemetry position', async () => {
     const { fake, send, requests } = setup()
     await flush()
     act(() => fake.emit({ ...READY, bounds: [-100_000, -100_000, 100_000, 100_000] }))
@@ -180,6 +183,35 @@ describe('road map view', () => {
     const level0 = requests.filter((r) => r.level === 0)
     // Tiles around x = 50,000 / 1,024 ≈ 48 and z = -30,000 / 1,024 ≈ -30.
     expect(level0.every((r) => Math.abs(r.x - 48) <= 2 && Math.abs(r.z + 30) <= 2)).toBe(true)
+  })
+
+  it('draws the truck from the live position and says the alignment is not verified for ETS2', async () => {
+    const { fake, send } = setup()
+    await flush()
+    act(() => fake.emit({ ...READY, bounds: [-100_000, -100_000, 100_000, 100_000] }))
+    expect(nav().queryByRole('img', { name: /truck position/i })).toBeNull()
+    const d = fullData()
+    d.position = { x: 1200, y: 0, z: -3400, headingDeg: 90, pitchDeg: 0, rollDeg: 0 }
+    await send({ status: 'connected', game: 'ets2', data: d })
+    const truck = nav().getByRole('img', { name: /Truck position from live telemetry/ })
+    expect(truck).toHaveAttribute('data-state', 'live')
+    expect(truck.querySelector('.truck-marker')).not.toBeNull()
+    expect(nav().getByText('Position and map not verified for this game')).toBeInTheDocument()
+    fireEvent.click(nav().getByRole('button', { name: 'Locate truck' }))
+    expect(radio('Follow truck')).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('marks the truck as the last known position when frames stop', async () => {
+    const { fake, send } = setup()
+    await flush()
+    act(() => fake.emit({ ...READY, bounds: [-100_000, -100_000, 100_000, 100_000] }))
+    const d = fullData()
+    d.position = { x: 1200, y: 0, z: -3400, headingDeg: 0, pitchDeg: 0, rollDeg: 0 }
+    await send({ status: 'connected', game: 'ets2', data: d })
+    await send({ status: 'reconnecting', game: 'ets2', data: null })
+    const truck = nav().getByRole('img', { name: /Last known truck position/ })
+    expect(truck).toHaveAttribute('data-state', 'lastKnown')
+    expect(truck.querySelector('.truck-old')).not.toBeNull()
   })
 
   it('shows the whole map when following without a telemetry position', async () => {

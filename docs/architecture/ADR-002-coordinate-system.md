@@ -6,7 +6,7 @@
 
 ## 2. Context
 
-RoadPilot shows the road network from a RoadPilot-Map package that the user builds from their own game installation ([map.md](../map.md)). The truck is deliberately not drawn on the map (`src/ui/navigation/RoadMapView.tsx:26-31`), because map and telemetry coordinates were never shown to agree. Phase 2.4D evaluates MapLibre (ADR-003), which needs a decision on the coordinate space it would draw in.
+RoadPilot shows the road network from a RoadPilot-Map package that the user builds from their own game installation ([map.md](../map.md)). At the time of this audit the truck was deliberately not drawn on the map, because map and telemetry coordinates were never shown to agree. Since then it is drawn with an alignment badge ([map.md](../map.md#truck-on-the-map)). Phase 2.4D evaluates MapLibre (ADR-003), which needs a decision on the coordinate space it would draw in.
 
 ### Where the coordinates come from (FACT, code)
 
@@ -73,14 +73,14 @@ Reproduction: the analysis script (`align.py`, an offline Python reader of the p
 
 ## 6. ETS2 status
 
-| Capability                | Status                             | Evidence                                                                                                                       |
-| ------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Map extraction            | Done                               | Package `20ae70ba19c404c8`, generated 2026-11-19, 807,602 nodes / 252,368 roads ([map.md](../map.md#measured))                 |
-| Package validation        | Done                               | Reference reader: manifest, schema, sizes, checksums; opt-in test `real_packages_load` (`src-tauri/src/map/loader.rs:387-400`) |
-| Map rendering             | Done (Canvas 2D)                   | Dashboard road map, M0 measurements with real packages in WebView2 ([map.md](../map.md))                                       |
-| Coordinate interpretation | Format level only                  | Same format code and conventions as ATS; nothing ETS2-specific measured                                                        |
-| Telemetry alignment       | **Not verified**                   | No ETS2 recording exists in the user's measurement folders                                                                     |
-| Vehicle positioning       | **Not implemented / not verified** | The truck is not drawn                                                                                                         |
+| Capability                | Status                               | Evidence                                                                                                                                                      |
+| ------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Map extraction            | Done                                 | Package `20ae70ba19c404c8`, generated 2026-11-19, 807,602 nodes / 252,368 roads ([map.md](../map.md#measured))                                                |
+| Package validation        | Done                                 | Reference reader: manifest, schema, sizes, checksums; opt-in test `real_packages_load` (`src-tauri/src/map/loader.rs:387-400`)                                |
+| Map rendering             | Done (Canvas 2D)                     | Dashboard road map, M0 measurements with real packages in WebView2 ([map.md](../map.md))                                                                      |
+| Coordinate interpretation | Format level only                    | Same format code and conventions as ATS; nothing ETS2-specific measured                                                                                       |
+| Telemetry alignment       | **Not verified**                     | No ETS2 recording exists in the user's measurement folders                                                                                                    |
+| Vehicle positioning       | **Drawn, alignment partly verified** | The truck is drawn from the unchanged telemetry position with a badge (ATS: one region checked, ETS2: not verified); see [map.md](../map.md#truck-on-the-map) |
 
 A rendered ETS2 map is **not** evidence that ETS2 telemetry positions fall on it.
 
