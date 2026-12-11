@@ -269,12 +269,12 @@ The first run measured by this method. It is a performance test only: not P2, no
 
 **Measured: performance.** Active window from the first resume to the last pause, 413.1 s.
 
-| Figure | Result |
-| --- | ---: |
-| Presents | 13,140 |
-| Mean | 31.8 FPS |
+| Figure                                          |                            Result |
+| ----------------------------------------------- | --------------------------------: |
+| Presents                                        |                            13,140 |
+| Mean                                            |                          31.8 FPS |
 | Frame time median / P90 / P99 / P99.9 / maximum | 22.5 / 71.8 / 91.2 / 102 / 196 ms |
-| Complete seconds below 30 / 25 / 20 frames | 187 / 127 / 88 of 413 |
+| Complete seconds below 30 / 25 / 20 frames      |             187 / 127 / 88 of 413 |
 
 The mean per 30 s fell from 60 to 24 FPS: 60, 45, 35, 32, 30, 29, 34, 30, 26, 25, 25, 23, 24 (first 30 s 60.3, last 30 s 24.3). No frame over 200 ms in the window. The count below 30 is an informal count with the rule above; the tool result is inconclusive.
 
