@@ -189,7 +189,7 @@ The delay between the picture changing and the plugin reporting the pause has no
 
 ## Frame rate
 
-How the frame rate of **P2** is judged. Whether later drives are measured the same way is not decided. No drive has been measured by this method.
+How the frame rate of **P2** is judged. Whether later drives are measured the same way is not decided. One run has been measured by this method, FPS-Test-01b, a performance test and not P2. Its result is **inconclusive**; see [FPS-Test-01b](#fps-test-01b). It does not release P2.
 
 ### Acceptance definition
 
@@ -232,7 +232,7 @@ Then, with the telemetry of the same drive, after both files are closed:
 python fps-check.py presentmon P2-presentmon.csv --telemetry P2.jsonl
 ```
 
-The script needs the columns `ProcessID`, `SwapChainAddress` and `QPCTime`, and checks `Application` if present. That `--v1_metrics --qpc_time` writes `QPCTime` as the counter value of the `Present()` call was read from the PresentMon 2.6.1 source. **It has not been verified with a real ATS capture**; the script has only seen synthetic files. Other layouts are rejected.
+The script needs the columns `ProcessID`, `SwapChainAddress` and `QPCTime`, and checks `Application` if present. That `--v1_metrics --qpc_time` writes `QPCTime` as the counter value of the `Present()` call was read from the PresentMon 2.6.1 source. **Only the plausibility of the clock has been checked on a real ATS capture.** In FPS-Test-01b, `QPCTime` advances in counter ticks consistently with `TimeInSeconds` (10 MHz), and the last present lies 0.015 s after the last telemetry frame. That fits a shared clock but does not prove it: the offset between the two files and drift over the run were not measured. The run gave no result. The script was otherwise tested with synthetic files. Other layouts are rejected.
 
 ### Video cross-check
 
@@ -254,6 +254,48 @@ Reset the OBS statistics before starting the video, and note after stopping it, 
 - frames skipped due to encoding lag.
 
 They describe the quality of the recording, not the game's frame rate.
+
+### FPS-Test-01b
+
+The first run measured by this method. It is a performance test only: not P2, no calibration, no evaluation, no lane labels. The result applies to this run only and does not authorize P2.
+
+**Status: INCONCLUSIVE. Not a PASS. No release for P2.** `fps-check.py presentmon` reported `0 complete pauses after the first resume, expected 3` (exit code 2). The full analysis is kept with the recordings, outside the repository: `C:\Users\balle\Documents\RoadPilot\fps-test-01b\FPS-Test-01b-analysis.md`.
+
+**Measured: integrity.**
+
+- Telemetry: 39,815 lines, all readable, start record and end record with `complete: true`, `written` equal to `queued`, `writeFailed` 0, `queueFull` 0, no `loss` record.
+- PresentMon 2.6.1: 26,180 rows, one process, one swap chain, `QPCTime` increasing, `Dropped` 0 in every row. The CSV starts 33.6 s before the first telemetry frame and ends 0.015 s after the last; this fits a shared clock but is not a measured synchronisation.
+- Video: H.264, 1920 x 1080, 60 fps, 10,888 packets, 181.5 s.
+
+**Measured: performance.** Active window from the first resume to the last pause, 413.1 s.
+
+| Figure | Result |
+| --- | ---: |
+| Presents | 13,140 |
+| Mean | 31.8 FPS |
+| Frame time median / P90 / P99 / P99.9 / maximum | 22.5 / 71.8 / 91.2 / 102 / 196 ms |
+| Complete seconds below 30 / 25 / 20 frames | 187 / 127 / 88 of 413 |
+
+The mean per 30 s fell from 60 to 24 FPS: 60, 45, 35, 32, 30, 29, 34, 30, 26, 25, 25, 23, 24 (first 30 s 60.3, last 30 s 24.3). No frame over 200 ms in the window. The count below 30 is an informal count with the rule above; the tool result is inconclusive.
+
+**Findings that keep the result open (measured values and marked interpretations).**
+
+- **Pauses.** The telemetry holds one change from paused to running at the start and one from running to paused at the end, and no complete pause during the drive. Two pauses were performed according to the user and the procedure asks for three. The telemetry does not show them, and the video shows no unchanged picture between 2 s and 174 s of the video. The run neither confirms nor refutes that they happened.
+- **Frame rate below the rule.** 187 of 413 complete seconds hold fewer than 30 presented frames. The rule would not be met on this window even if the pause boundaries were settled. This is an informal reading, not a tool result.
+- **Video.** It covers about 40 % of the active window (about 174 s, from about Mono 606 s to the last pause). There is no common marker, so the alignment with the telemetry is an estimate good to a few seconds.
+- **OBS statistics.** Reported by the user: 5 of 1,301 frames missed due to rendering lag, none skipped due to encoding lag. 1,301 frames are about 22 s at 60 fps, the file holds 10,888 packets. The figures are **not verified**; they cannot be matched with the file. The notes file of the run was left empty.
+- **Sequence gaps.** Sequence numbers run from 1 to 26,378 and 19,724 frame records exist: 6,654 numbers (about 25 %) have no record, and 3,287 records carry `sequenceGap` (largest gap 5). There is no `loss` record, `queueFull` is 0 and `writeFailed` is 0. The cause is not known. It is not to be read as data loss without evidence.
+- **Fall of the frame rate.** The median of `msGPUActive` rose from 16.9 to about 25 ms while the frame rate fell. This is a pointer to more time on the GPU side, **not a cause**. RoadPilot's control ticks are unremarkable (20,017 ticks, 2 late, at most 11.4 ms, work time at most 168 us), which does not show that RoadPilot has no effect on the game.
+
+**Not known.** The cause of the fall (scenery, OBS, PresentMon, heat, RoadPilot or ATS were not separated), the cause of the sequence gaps, where the two reported pauses went, whether the pause flag follows a pause during play, and whether the figures of other runs look the same.
+
+**Open items and follow-up tests, in this order. Proposals, none started or authorized:**
+
+1. Pause detection: a short isolated diagnostic test with only pause and resume.
+2. Sequence gaps: analyse the existing telemetry before anything new is recorded.
+3. Cause of the fall: separate comparison runs on the same route: ATS with RoadPilot and OBS, ATS without OBS, ATS without RoadPilot.
+4. A later test records the whole active window on video and uses a marker that can be seen in the video and found in the telemetry.
+5. The OBS statistics are written down directly after the recording has stopped, and compared with the video file.
 
 ## Labelling procedure
 
@@ -475,5 +517,5 @@ P2 labels are frozen like any other, with [all intervals reviewed](#review-sampl
 - Calibration roads are recognised by the road R1 names; a wrong R1 road can exclude or admit frames wrongly.
 - Counts are per frame, so slow driving weighs more.
 - Road item ends and lane spacing are invisible to the labeller.
-- Frame rate: the fixed intervals can split a short drop so that neither second falls below 30; a game held at exactly 30 can fail through jitter; the delay between the picture and the pause flag is [not measured](#what-is-not-known); PresentMon itself adds some load. It is measured on P2 only and says nothing about the frame rate of other drives.
+- Frame rate: the fixed intervals can split a short drop so that neither second falls below 30; a game held at exactly 30 can fail through jitter; the delay between the picture and the pause flag is [not measured](#what-is-not-known); PresentMon itself adds some load. It is measured on P2 only and says nothing about the frame rate of other drives. The only run so far, [FPS-Test-01b](#fps-test-01b), is inconclusive and has open points (missing pause cycles, sequence gaps, unverified recorder statistics, unexplained fall of the frame rate).
 - One truck, one player and a few roads. ATS only; ETS2 and left-hand traffic are not covered.
