@@ -38,6 +38,7 @@ describe('preferences', () => {
 
   it('stores a package folder per game and ignores anything else', () => {
     expect(DEFAULT_PREFERENCES.mapPackages).toEqual({ ets2: null, ats: null })
+    expect(DEFAULT_PREFERENCES.mapUseDefault).toEqual({ ets2: true, ats: true })
     const p = parsePreferences({
       mapGame: 'ats',
       mapPackages: { ets2: 'D:/Maps/ets2', ats: 42, ets3: 'x' },

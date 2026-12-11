@@ -13,7 +13,17 @@ roadpilot-map build-package --game ets2 --game-dir "<ETS2 folder>" --out "<packa
 roadpilot-map check-package "<package folder>"
 ```
 
-The navigation file is not used by RoadPilot; `--without-navigation` saves about 420–460 MB. Then enter the package folder in the dashboard: **Navigation → Map package**. The folder is stored per game in the local preferences (`roadpilot.preferences.v1`, `mapPackages`).
+The navigation file is not used by RoadPilot; `--without-navigation` saves about 420–460 MB. Then enter the package folder in the dashboard: **Navigation → Map package** (or **Settings → Map**). The folder is stored per game in the local preferences (`roadpilot.preferences.v1`, `mapPackages`).
+
+**Default folder.** If no folder is chosen, RoadPilot uses a package in `Documents\RoadPilot\maps\<game>` (`ets2` or `ats`), but only if that folder holds a `manifest.json`. This is one fixed location, not a search; the package is still fully checked by the loader. **Remove** turns the default off for that game (`mapUseDefault`) until a folder is entered again. When no game is connected at startup and the last chosen game has no map, the game that has a default package is shown. Backend: `map_default_folder` in `src-tauri/src/map/mod.rs`.
+
+Example for ATS (about 480 MB, built in seconds, schema 1.2):
+
+```
+roadpilot-map build-package --game ats --game-dir "<ATS folder>" --out "%USERPROFILE%\Documents\RoadPilot\maps\ats" --without-navigation
+```
+
+A package built with schema 1.0 to 1.2 loads; RoadPilot draws the road curves only and ignores lane centres and prefab curves. Measured with a real ATS package (schema 1.2, 903,077 nodes, 224,868 roads, 0 roads skipped): about 8.3 s to load, about 30 MiB of display data. Cities and place names are **not** part of the package schema and are not shown.
 
 A package is derived from the user's game files and marked `local_use_only`. Keep it on the computer that generated it and do not share it; whether derived data may be shared is an open legal question (RoadPilot-Map L1/L2). Regenerate it after a game update: a package records no game version, so RoadPilot cannot tell whether it is current.
 

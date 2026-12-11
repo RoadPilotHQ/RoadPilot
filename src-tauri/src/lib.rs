@@ -57,6 +57,7 @@ fn register_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         control_app::control_activate,
         control_app::control_disarm,
         control_app::control_reset_fault,
+        map::map_default_folder,
         map::map_select,
         map::map_status,
         map::map_tile,
@@ -261,6 +262,8 @@ mod tests {
         assert_eq!(selected["state"], "none");
         assert_eq!(selected["game"], "ats");
         assert!(invoke(&webview, "map_select", json!({ "game": "ets3" })).is_err());
+        assert!(invoke(&webview, "map_default_folder", json!({ "game": "ats" })).is_ok());
+        assert!(invoke(&webview, "map_default_folder", json!({ "game": "ets3" })).is_err());
         let tile = invoke(
             &webview,
             "map_tile",

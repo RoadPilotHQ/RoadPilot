@@ -226,6 +226,11 @@ export interface Preferences {
    * application never searches for or generates packages.
    */
   mapPackages: Record<GameId, string | null>
+  /**
+   * Whether the documented default folder (`Documents\RoadPilot\maps\<game>`) is used while no
+   * folder is chosen. Turned off when the user removes the map, so it does not come back.
+   */
+  mapUseDefault: Record<GameId, boolean>
   /** The game whose map is shown while no game is connected. */
   mapGame: GameId
 }
@@ -243,5 +248,6 @@ export const DEFAULT_PREFERENCES: Preferences = {
   drivingDistance: 'medium',
   units: 'auto',
   mapPackages: { ets2: null, ats: null },
+  mapUseDefault: { ets2: true, ats: true },
   mapGame: 'ets2',
 }

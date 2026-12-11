@@ -35,6 +35,9 @@ export function parsePreferences(raw: unknown): Preferences {
   const packages = (
     typeof obj.mapPackages === 'object' && obj.mapPackages !== null ? obj.mapPackages : {}
   ) as Record<string, unknown>
+  const useDefault = (
+    typeof obj.mapUseDefault === 'object' && obj.mapUseDefault !== null ? obj.mapUseDefault : {}
+  ) as Record<string, unknown>
   const folder = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? v : null)
   return {
     autopilot: pickBooleans(AUTOPILOT_FEATURES, obj.autopilot, DEFAULT_PREFERENCES.autopilot),
@@ -42,6 +45,10 @@ export function parsePreferences(raw: unknown): Preferences {
     drivingDistance: distance ?? DEFAULT_PREFERENCES.drivingDistance,
     units: units ?? DEFAULT_PREFERENCES.units,
     mapPackages: { ets2: folder(packages.ets2), ats: folder(packages.ats) },
+    mapUseDefault: {
+      ets2: useDefault.ets2 !== false,
+      ats: useDefault.ats !== false,
+    },
     mapGame:
       obj.mapGame === 'ats' || obj.mapGame === 'ets2' ? obj.mapGame : DEFAULT_PREFERENCES.mapGame,
   }

@@ -9,8 +9,8 @@ import { fullData } from '@/test/telemetryFixtures'
 const nav = () => region('Navigation')
 const flush = () => act(async () => new Promise((r) => setTimeout(r, 0)))
 
-function setup() {
-  const fake = fakeMapBridge()
+function setup(defaults: { ets2?: string; ats?: string } = {}) {
+  const fake = fakeMapBridge(undefined, defaults)
   const source = createMapSource(fake.bridge)
   const app = renderLiveApp({ mapSource: source })
   return { fake, source, ...app }
@@ -146,5 +146,83 @@ describe('map package selection', () => {
     await flush()
     act(() => fake.emit(READY_ATS))
     expect(nav().queryByText(/Map ready/)).not.toBeInTheDocument()
+  })
+
+  describe('default folder', () => {
+    const DEFAULT_ATS = 'C:\\Users\\x\\Documents\\RoadPilot\\maps\\ats'
+    const withAts = () => {
+      localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ mapGame: 'ats' }))
+      return setup({ ats: DEFAULT_ATS })
+    }
+
+    it('loads the package in the default folder when none was chosen', async () => {
+      const { fake } = withAts()
+      await flush()
+      expect(fake.selections.at(-1)).toEqual({ game: 'ats', path: DEFAULT_ATS, reload: false })
+      expect(nav().getByLabelText('ATS package folder')).toHaveValue(DEFAULT_ATS)
+      expect(nav().getByText(/Using the package in the default folder/)).toBeInTheDocument()
+    })
+
+    it('prefers a folder the user entered', async () => {
+      localStorage.setItem(
+        PREFERENCES_KEY,
+        JSON.stringify({ mapGame: 'ats', mapPackages: { ats: 'D:\\Maps\\ats' } }),
+      )
+      const { fake } = setup({ ats: DEFAULT_ATS })
+      await flush()
+      expect(fake.selections.at(-1)).toEqual({ game: 'ats', path: 'D:\\Maps\\ats', reload: false })
+      expect(nav().queryByText(/Using the package in the default folder/)).toBeNull()
+    })
+
+    it('stays removed after Remove, also after a restart', async () => {
+      const { fake, unmount } = withAts()
+      await flush()
+      fireEvent.click(nav().getByRole('button', { name: 'Remove' }))
+      await flush()
+      expect(fake.selections.at(-1)).toEqual({ game: 'ats', path: null, reload: false })
+      expect(JSON.parse(localStorage.getItem(PREFERENCES_KEY)!).mapUseDefault.ats).toBe(false)
+      unmount()
+      const again = setup({ ats: DEFAULT_ATS })
+      await flush()
+      expect(again.fake.selections.at(-1)).toEqual({ game: 'ats', path: null, reload: false })
+    })
+
+    it('uses the default again after the folder field is cleared and saved', async () => {
+      localStorage.setItem(
+        PREFERENCES_KEY,
+        JSON.stringify({ mapGame: 'ats', mapUseDefault: { ats: false } }),
+      )
+      const { fake } = setup({ ats: DEFAULT_ATS })
+      await flush()
+      expect(fake.selections.at(-1)?.path).toBeNull()
+      fireEvent.click(nav().getByRole('button', { name: 'Use folder' }))
+      await flush()
+      expect(fake.selections.at(-1)).toEqual({ game: 'ats', path: DEFAULT_ATS, reload: false })
+    })
+
+    it('shows the game that has a map when no game is connected', async () => {
+      localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ mapGame: 'ets2' }))
+      const { fake } = setup({ ats: DEFAULT_ATS })
+      await flush()
+      expect(fake.selections.at(-1)).toEqual({ game: 'ats', path: DEFAULT_ATS, reload: false })
+    })
+
+    it('keeps the connected game even when only the other game has a map', async () => {
+      localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ mapGame: 'ats' }))
+      const { fake, send } = setup({ ats: DEFAULT_ATS })
+      await flush()
+      await send({ status: 'connected', game: 'ets2', data: fullData() })
+      await flush()
+      expect(fake.selections.at(-1)).toEqual({ game: 'ets2', path: null, reload: false })
+    })
+
+    it('lets the user pick the other game after the startup choice', async () => {
+      localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ mapGame: 'ets2' }))
+      const { fake } = setup({ ats: DEFAULT_ATS })
+      await flush()
+      fireEvent.click(nav().getByRole('radio', { name: 'ETS2' }))
+      await flush()
+      expect(fake.selections.at(-1)).toEqual({ game: 'ets2', path: null, reload: false })
+    })
   })
 })

@@ -3,7 +3,10 @@ import type { MapStatus } from '@/domain/map'
 import type { GameId } from '@/domain/types'
 
 /** A synthetic map backend: records selections and answers with test statuses. */
-export function fakeMapBridge(answer?: (game: GameId | null, path: string | null) => MapStatus) {
+export function fakeMapBridge(
+  answer?: (game: GameId | null, path: string | null) => MapStatus,
+  defaults: Partial<Record<GameId, string>> = {},
+) {
   let handler: ((s: unknown) => void) | null = null
   let revision = 0
   const selections: { game: GameId | null; path: string | null; reload: boolean }[] = []
@@ -29,6 +32,7 @@ export function fakeMapBridge(answer?: (game: GameId | null, path: string | null
       return () => {}
     },
     getStatus: async () => status({}),
+    defaultFolder: async (game) => defaults[game] ?? null,
     tile: async () => {
       throw 'not_ready'
     },

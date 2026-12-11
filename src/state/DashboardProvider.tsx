@@ -51,6 +51,7 @@ interface DashboardContextValue {
   setDrivingDistance: (distance: DrivingDistance) => void
   setUnits: (units: UnitPreference) => void
   setMapPackage: (game: GameId, folder: string | null) => void
+  removeMap: (game: GameId) => void
   setMapGame: (game: GameId) => void
 }
 
@@ -92,8 +93,20 @@ export function DashboardProvider({
         update((p) => ({ ...p, assistance: { ...p.assistance, [system]: enabled } })),
       setDrivingDistance: (drivingDistance) => update((p) => ({ ...p, drivingDistance })),
       setUnits: (units) => update((p) => ({ ...p, units })),
+      // Choosing a folder, or clearing the field, turns the default folder on again; removing
+      // the map (`removeMap`) turns it off.
       setMapPackage: (game, folder) =>
-        update((p) => ({ ...p, mapPackages: { ...p.mapPackages, [game]: folder } })),
+        update((p) => ({
+          ...p,
+          mapPackages: { ...p.mapPackages, [game]: folder },
+          mapUseDefault: { ...p.mapUseDefault, [game]: true },
+        })),
+      removeMap: (game) =>
+        update((p) => ({
+          ...p,
+          mapPackages: { ...p.mapPackages, [game]: null },
+          mapUseDefault: { ...p.mapUseDefault, [game]: false },
+        })),
       setMapGame: (mapGame) => update((p) => (p.mapGame === mapGame ? p : { ...p, mapGame })),
     }),
     [snapshot, preferences, update],

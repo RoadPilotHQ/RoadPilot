@@ -43,8 +43,8 @@ export function useMapStatusText() {
  */
 export function MapPackagePanel() {
   const f = useVehicleFormat()
-  const { setMapPackage, setMapGame } = useDashboard()
-  const { map, game, gameFromTelemetry, folder, reload } = useMap()
+  const { setMapPackage, removeMap, setMapGame } = useDashboard()
+  const { map, game, gameFromTelemetry, folder, folderIsDefault, reload } = useMap()
   const [draft, setDraft] = useState<{ game: GameId; text: string } | null>(null)
   const text = draft?.game === game ? draft.text : (folder ?? '')
   const statusText = useMapStatusText()
@@ -109,7 +109,7 @@ export function MapPackagePanel() {
             type="button"
             className="control-button"
             onClick={() => {
-              setMapPackage(game, null)
+              removeMap(game)
               setDraft(null)
             }}
             disabled={!folder}
@@ -117,6 +117,7 @@ export function MapPackagePanel() {
             {f.t('map.package.remove')}
           </button>
         </div>
+        {folderIsDefault ? <p className="note">{f.t('map.package.defaultInUse')}</p> : null}
         {status?.state === 'ready' && status.contentId ? (
           <p className="note">
             {f.t('map.package.details', {

@@ -236,6 +236,8 @@ export const en = {
   'map.status.gameMismatch': 'This package is for {packageGame}, not for {game}. It is not used.',
   'map.status.unsupported': 'Package schema version {version} is not supported.',
   'map.status.error': 'The package cannot be used: {detail}',
+  'map.package.defaultInUse':
+    'Using the package in the default folder (Documents\\RoadPilot\\maps). Enter another folder to use that instead, or remove the map.',
   'map.package.title': 'Map package',
   'map.package.game': 'Map for',
   'map.package.gameFromTelemetry': '{game} (connected game)',

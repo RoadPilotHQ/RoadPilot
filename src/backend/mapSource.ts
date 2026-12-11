@@ -10,6 +10,7 @@ export const MAP_COMMANDS = {
   select: 'map_select',
   status: 'map_status',
   tile: 'map_tile',
+  defaultFolder: 'map_default_folder',
 } as const
 
 /** The Tauri functions the map source needs; injectable for tests. */
@@ -17,6 +18,8 @@ export interface MapBridge {
   listen(handler: (status: unknown) => void): Promise<() => void>
   getStatus(): Promise<unknown>
   select(game: GameId | null, path: string | null, reload: boolean): Promise<unknown>
+  /** The default package folder of a game if one exists there, else `null`. */
+  defaultFolder(game: GameId): Promise<unknown>
   /** Raw tile bytes (`map_tile` answers with binary data, not JSON). */
   tile(game: GameId, contentId: string, level: number, x: number, z: number): Promise<unknown>
 }
@@ -27,6 +30,7 @@ const tauriBridge: MapBridge = {
   select: (game, path, reload) => invoke<unknown>(MAP_COMMANDS.select, { game, path, reload }),
   tile: (game, contentId, level, x, z) =>
     invoke<unknown>(MAP_COMMANDS.tile, { game, contentId, level, x, z }),
+  defaultFolder: (game) => invoke<unknown>(MAP_COMMANDS.defaultFolder, { game }),
 }
 
 export interface MapSnapshot {
@@ -49,6 +53,8 @@ export interface MapSource {
   subscribe(listener: () => void): () => void
   /** Selects the package folder for a game; `null` releases the map. Never throws. */
   select(game: GameId | null, path: string | null, reload?: boolean): Promise<void>
+  /** The default package folder of a game, or `null` if none exists there. Never throws. */
+  defaultFolder(game: GameId): Promise<string | null>
   /** One tile of the loaded map, checked against the request. Never throws. */
   fetchTile(game: GameId, request: TileRequest): Promise<TileResult>
   dispose(): void
@@ -97,6 +103,14 @@ export function createMapSource(bridge: MapBridge = tauriBridge): MapSource {
         // The backend refused the request (for example, an unknown game); the status stays.
       }
     },
+    async defaultFolder(game) {
+      try {
+        const raw = await bridge.defaultFolder(game)
+        return typeof raw === 'string' && raw.trim() !== '' ? raw : null
+      } catch {
+        return null
+      }
+    },
     async fetchTile(game, request) {
       try {
         const raw = await bridge.tile(game, request.contentId, request.level, request.x, request.z)
@@ -122,6 +136,7 @@ export const unavailableMapSource: MapSource = {
   getSnapshot: () => UNAVAILABLE,
   subscribe: () => () => {},
   select: async () => {},
+  defaultFolder: async () => null,
   fetchTile: async () => ({ failure: 'unavailable' }),
   dispose: () => {},
 }

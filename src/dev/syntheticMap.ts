@@ -172,6 +172,9 @@ export function createSyntheticMapSource(): MapSource {
       snapshot = { ...snapshot, status: status(game) }
       listeners.forEach((l) => l())
     },
+    async defaultFolder() {
+      return null
+    },
     async fetchTile(_game, request): Promise<TileResult> {
       const tile = decodeTile(encode(roads, request.level, request.x, request.z), request)
       return tile ? { tile } : { failure: 'malformed' }
