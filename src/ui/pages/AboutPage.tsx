@@ -10,6 +10,7 @@ const FEATURES: readonly { key: string; level: Level }[] = [
   { key: 'map', level: 'implemented' },
   { key: 'truck', level: 'partial' },
   { key: 'routing', level: 'partial' },
+  { key: 'controllers', level: 'partial' },
   { key: 'vehicle', level: 'implemented' },
   { key: 'stream', level: 'partial' },
   { key: 'control', level: 'dryRun' },

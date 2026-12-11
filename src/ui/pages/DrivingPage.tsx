@@ -1,6 +1,7 @@
 import { CurrentJob } from '../job/CurrentJob'
 import { NavigationArea } from '../navigation/NavigationArea'
 import { RouteInfo } from '../route/RouteInfo'
+import { ControlPreview } from '../driving/ControlPreview'
 import { OverviewCards } from '../dashboard/OverviewCards'
 import { TruckView } from '../vehicle/TruckView'
 import { DataSourceBanner } from './pages'
@@ -17,6 +18,7 @@ export function DrivingPage() {
         <NavigationArea />
         <div className="driving-side">
           <TruckView />
+          <ControlPreview />
           <RouteInfo />
         </div>
       </div>

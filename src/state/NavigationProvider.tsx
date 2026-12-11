@@ -24,7 +24,6 @@ import {
   type Route,
   type RouteFailure,
 } from '@/domain/navigation'
-import type { GameId } from '@/domain/types'
 import { truckMarker, type TruckMarker } from '@/domain/truckMarker'
 import { link } from '@/domain/vehicle'
 import { useDashboard, usePathTrace } from './DashboardProvider'
@@ -73,34 +72,14 @@ export function NavigationProvider({
 }) {
   const { map, game } = useMap()
   const contentId = map.status?.game === game ? (map.status.contentId ?? null) : null
-  // A route belongs to one package: another map or game starts with a clean state.
-  return (
-    <NavigationState
-      key={`${game}/${contentId ?? ''}`}
-      source={source}
-      game={game}
-      contentId={contentId}
-    >
-      {children}
-    </NavigationState>
-  )
-}
-
-function NavigationState({
-  source,
-  game,
-  contentId,
-  children,
-}: {
-  source: NavigationSource
-  game: GameId
-  contentId: string | null
-  children: ReactNode
-}) {
   const { snapshot } = useDashboard()
   const trace = usePathTrace()
   const now = useNow()
 
+  // A route belongs to one package: another map or game starts with a clean state. The state is
+  // reset while rendering (not by remounting, which would take the whole app below with it).
+  const scope = `${game}/${contentId ?? ''}`
+  const [scopeSeen, setScopeSeen] = useState(scope)
   const [destination, setDestinationState] = useState<Destination | null>(null)
   const [route, setRoute] = useState<Route | null>(null)
   const [failure, setFailure] = useState<RouteFailure | null>(null)
@@ -113,6 +92,24 @@ function NavigationState({
   const failedAuto = useRef(0)
   const seq = useRef(0)
   const [alongHint, setAlongHint] = useState<number | null>(null)
+
+  if (scope !== scopeSeen) {
+    setScopeSeen(scope)
+    setDestinationState(null)
+    setRoute(null)
+    setFailure(null)
+    setRequesting(null)
+    setPicking(false)
+    setArrived(false)
+    setAlongHint(null)
+    setOffSince(null)
+    setCalculationMs(null)
+  }
+  // Answers of requests made for an earlier map are dropped.
+  useEffect(() => {
+    seq.current++
+    failedAuto.current = 0
+  }, [scope])
 
   const marker = truckMarker(snapshot, trace, link(snapshot, now), game)
   // `live` means the link is current (frames within 3 s, or the game is paused); a standing
