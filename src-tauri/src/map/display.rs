@@ -151,7 +151,7 @@ impl DisplayMap {
 }
 
 /// Travel direction at a node: local -Z rotated by the unit quaternion (w, x, y, z).
-fn forward(rotation: [f32; 4]) -> [f64; 3] {
+pub(crate) fn forward(rotation: [f32; 4]) -> [f64; 3] {
     let [w, x, y, z] = rotation.map(f64::from);
     let v = [0.0, 0.0, -1.0];
     let t = [
@@ -166,12 +166,12 @@ fn forward(rotation: [f32; 4]) -> [f64; 3] {
     ]
 }
 
-fn position(node: &NodeRecord) -> [f64; 3] {
+pub(crate) fn position(node: &NodeRecord) -> [f64; 3] {
     node.position.map(|p| f64::from(p) / 256.0)
 }
 
 /// Points of the estimated curve, horizontal plane, about every `SAMPLE_STEP` units.
-fn hermite(
+pub(crate) fn hermite(
     p0: [f64; 3],
     p1: [f64; 3],
     d0: [f64; 3],

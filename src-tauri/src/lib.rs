@@ -3,6 +3,7 @@ mod control_app;
 mod diagnostics;
 pub mod localization;
 mod map;
+mod navigation;
 mod platform;
 mod telemetry;
 
@@ -59,6 +60,7 @@ fn register_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         control_app::control_reset_fault,
         map::map_default_folder,
         map::map_select,
+        navigation::nav_route,
         map::map_status,
         map::map_tile,
     ])

@@ -45,6 +45,8 @@ pub struct LoadedMap {
     pub load_ms: u64,
     /// Simplified geometry per level of detail; the only map data kept in memory.
     pub display: DisplayMap,
+    /// The routing graph (roads, junction movements, snapping grid); for route planning only.
+    pub routing: crate::navigation::graph::RoutingGraph,
 }
 
 impl LoadedMap {
@@ -222,7 +224,8 @@ pub fn load(dir: &Path, game: Game, phase: &dyn Fn(LoadPhase)) -> Result<LoadedM
     if display.levels[0].roads.is_empty() {
         return Err(failed(MapErrorCode::Unusable, "no road can be drawn"));
     }
-    // The raw records are released here; only the display data stays.
+    let routing = crate::navigation::graph::RoutingGraph::build(&data);
+    // The raw records are released here; only the display and routing data stay.
     drop(data);
     Ok(LoadedMap {
         game,
@@ -232,6 +235,7 @@ pub fn load(dir: &Path, game: Game, phase: &dyn Fn(LoadPhase)) -> Result<LoadedM
         bounds,
         load_ms: started.elapsed().as_millis() as u64,
         display,
+        routing,
     })
 }
 
