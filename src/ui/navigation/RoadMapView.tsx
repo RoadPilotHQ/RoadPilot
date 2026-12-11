@@ -6,6 +6,7 @@ import {
   clampScale,
   fitBounds,
   panBy,
+  toWorld,
   scaleBarUnits,
   zoomAt,
   type Viewport,
@@ -17,7 +18,10 @@ import { useVehicleFormat } from '../vehicle/format'
 import { fitCanvas, useDevicePixelRatio } from './canvasSize'
 import { useElementSize } from './PathCanvas'
 import { drawRoads, type RoadCtx } from './roadPainter'
+import { RouteLayer } from './RouteLayer'
 import { TruckMarkerLayer } from './TruckMarkerLayer'
+import type { Route } from '@/domain/navigation'
+import type { Destination } from '@/state/NavigationProvider'
 import { useMapTiles } from '@/state/mapTiles'
 
 export type MapMode = 'follow' | 'fit' | 'free'
@@ -40,6 +44,11 @@ export function RoadMapView({
   centre,
   marker = null,
   trail = [],
+  route = null,
+  destination = null,
+  routeAlong = null,
+  picking = false,
+  onPick,
 }: {
   game: GameId
   /** A ready map status (content id, bounds and tile sizes present). */
@@ -52,6 +61,14 @@ export function RoadMapView({
   marker?: TruckMarker | null
   /** Recent path points drawn behind the truck. */
   trail?: readonly PathPoint[]
+  /** The planned route and its destination, drawn under the truck. */
+  route?: Route | null
+  destination?: Destination | null
+  /** Distance of the truck along the route, for the driven part. */
+  routeAlong?: number | null
+  /** A click (not a drag) picks a destination. */
+  picking?: boolean
+  onPick?: (point: Destination) => void
 }) {
   const f = useVehicleFormat()
   const box = useRef<HTMLDivElement>(null)
@@ -146,6 +163,8 @@ export function RoadMapView({
   }, [onModeChange])
 
   const drag = useRef<{ x: number; y: number } | null>(null)
+  // Where the pointer went down and whether it moved: a click picks, a drag only pans.
+  const press = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const zoomBy = (factor: number) => {
     if (!viewport) return
     if (following) {
@@ -162,9 +181,10 @@ export function RoadMapView({
   return (
     <div
       ref={box}
-      className="road-map"
+      className={`road-map${picking ? ' road-map-picking' : ''}`}
       onPointerDown={(e) => {
         drag.current = { x: e.clientX, y: e.clientY }
+        press.current = { x: e.clientX, y: e.clientY, moved: false }
         e.currentTarget.setPointerCapture?.(e.pointerId)
       }}
       onPointerMove={(e) => {
@@ -172,16 +192,29 @@ export function RoadMapView({
         const dx = e.clientX - drag.current.x
         const dy = e.clientY - drag.current.y
         drag.current = { x: e.clientX, y: e.clientY }
+        if (
+          press.current &&
+          Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 5
+        ) {
+          press.current.moved = true
+        }
         // A pointer without coordinates (or no movement) changes nothing.
         if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return
         setFree(panBy(viewport, dx, dy))
         onModeChange('free')
       }}
-      onPointerUp={() => {
+      onPointerUp={(e) => {
         drag.current = null
+        const click = press.current
+        press.current = null
+        if (!picking || !onPick || !viewport || !click || click.moved) return
+        const rect = e.currentTarget.getBoundingClientRect()
+        const at = toWorld(viewport, size, e.clientX - rect.left, e.clientY - rect.top)
+        if (Number.isFinite(at.x) && Number.isFinite(at.z)) onPick({ x: at.x, z: at.z })
       }}
       onPointerCancel={() => {
         drag.current = null
+        press.current = null
       }}
     >
       <canvas
@@ -190,6 +223,15 @@ export function RoadMapView({
         role="img"
         aria-label={f.t('map.canvasLabel', { game: f.t(`game.${game}`), roads: f.number(roads) })}
       />
+      {viewport && size.width > 0 && (route || destination) ? (
+        <RouteLayer
+          viewport={viewport}
+          size={size}
+          route={route}
+          destination={destination}
+          along={routeAlong}
+        />
+      ) : null}
       {viewport && size.width > 0 && marker ? (
         <TruckMarkerLayer viewport={viewport} size={size} marker={marker} trail={trail} />
       ) : null}

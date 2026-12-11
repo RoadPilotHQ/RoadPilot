@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import '@/theme/theme.css'
 import { createDefaultControlSource } from '@/backend/controlSource'
 import { createDefaultMapSource } from '@/backend/mapSource'
+import { createDefaultNavigationSource } from '@/backend/navigationSource'
 import { createDefaultSource } from '@/backend/telemetrySource'
 import { App } from './App'
 
@@ -19,6 +20,11 @@ if (!root) throw new Error('Root element #root not found')
 
 createRoot(root).render(
   <StrictMode>
-    <App source={source} controlSource={controlSource} mapSource={mapSource} />
+    <App
+      source={source}
+      controlSource={controlSource}
+      mapSource={mapSource}
+      navigationSource={createDefaultNavigationSource()}
+    />
   </StrictMode>,
 )

@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { useDashboard, usePathTrace } from '@/state/DashboardProvider'
 import { useMap } from '@/state/MapProvider'
+import { useNavigation } from '@/state/NavigationProvider'
 import * as units from '@/domain/units'
 import { link } from '@/domain/vehicle'
 import { trailPoints, truckMarker } from '@/domain/truckMarker'
@@ -8,6 +9,7 @@ import { Card, Segmented } from '../components/controls'
 import { useUnitSystem } from '../useLink'
 import { useNow } from '../vehicle/useNow'
 import { useVehicleFormat } from '../vehicle/format'
+import { NavigationPanel } from './NavigationPanel'
 import { MapPackagePanel, useMapStatusText } from './MapPackagePanel'
 import { PathCanvas } from './PathCanvas'
 import { scaleBar, type View, type ViewMode } from './pathView'
@@ -31,6 +33,7 @@ export function NavigationArea() {
   const { snapshot } = useDashboard()
   const trace = usePathTrace()
   const { map, game, folder } = useMap()
+  const nav = useNavigation()
   const now = useNow()
   const current = link(snapshot, now)
   const f = useVehicleFormat()
@@ -110,6 +113,7 @@ export function NavigationArea() {
           )}
         </div>
       </div>
+      {showMap ? <NavigationPanel mapReady={mapReady} /> : null}
       <div className={`navigation-stage${showMap ? ' navigation-stage-map' : ''}`}>
         {showMap ? (
           mapReady ? (
@@ -122,6 +126,11 @@ export function NavigationArea() {
               centre={centre}
               marker={marker}
               trail={trail}
+              route={nav.route}
+              destination={nav.destination}
+              routeAlong={nav.guidance?.along ?? null}
+              picking={nav.picking}
+              onPick={nav.setDestination}
             />
           ) : (
             <p className="navigation-empty">

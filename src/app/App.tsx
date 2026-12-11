@@ -3,6 +3,7 @@ import { I18nProvider } from '@/i18n'
 import { ControlProvider } from '@/state/ControlProvider'
 import { DashboardProvider, useDashboard } from '@/state/DashboardProvider'
 import { MapProvider } from '@/state/MapProvider'
+import { NavigationProvider } from '@/state/NavigationProvider'
 import { TopNav, type PageId } from '@/ui/components/TopNav'
 import { AboutPage } from '@/ui/pages/AboutPage'
 import { DrivingPage } from '@/ui/pages/DrivingPage'
@@ -12,6 +13,7 @@ import { SettingsPage } from '@/ui/pages/SettingsPage'
 import type { DashboardSource } from '@/backend/dashboardSource'
 import type { ControlSource } from '@/backend/controlSource'
 import type { MapSource } from '@/backend/mapSource'
+import type { NavigationSource } from '@/backend/navigationSource'
 
 function Shell() {
   const [page, setPage] = useState<PageId>('dashboard')
@@ -40,17 +42,21 @@ export function App({
   source,
   controlSource,
   mapSource,
+  navigationSource,
 }: {
   source?: DashboardSource
   controlSource?: ControlSource
   mapSource?: MapSource
+  navigationSource?: NavigationSource
 }) {
   return (
     <I18nProvider>
       <DashboardProvider source={source}>
         <ControlProvider source={controlSource}>
           <MapProvider source={mapSource}>
-            <Shell />
+            <NavigationProvider source={navigationSource}>
+              <Shell />
+            </NavigationProvider>
           </MapProvider>
         </ControlProvider>
       </DashboardProvider>

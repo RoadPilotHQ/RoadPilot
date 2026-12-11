@@ -140,6 +140,10 @@ The road map draws the truck as an arrow with its heading and the newest part of
 
 A badge beside the map states how well the position fits the map: **ATS** "checked in one region only", **ETS2** "not verified". The drawn position is a display. It is never used by control, localization or any steering decision, and a position that looks right on the map is **not** a lane position (road geometry is estimated, see [localization.md](localization.md)). Implemented in `src/domain/truckMarker.ts` and `src/ui/navigation/TruckMarkerLayer.tsx`.
 
+## Routing
+
+The loader also builds a routing graph from the package while it loads (`src-tauri/src/navigation/`), before the raw records are dropped. Route planning and its limits are described in [navigation.md](navigation.md).
+
 ## Coordinates
 
 Map positions are drawn in the package's own coordinates (X east, Z south, ÷256 world units; the physical unit is unconfirmed, RoadPilot-Map T3). The telemetry position is drawn on the map without any transformation (see [Truck on the map](#truck-on-the-map)). An offline comparison in the Phase 2.4 audit found ATS telemetry and the ATS package consistent without transformation in one region of about 2 × 3 km; ETS2 is unverified. Whether the agreement holds on all roads, in ETS2 and in later game versions is not verified. The Phase 2.4D B0 audit (rechecked figures, verification matrix, recommendation) is [ADR-002](architecture/ADR-002-coordinate-system.md); rendering and data formats are [ADR-003](architecture/ADR-003-map-rendering.md) and [ADR-004](architecture/ADR-004-map-data-formats.md).
