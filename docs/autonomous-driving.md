@@ -56,12 +56,14 @@ Live output is off at every start of the application and can only be selected wh
 
 ## Setup
 
-1. Build `roadpilot-input.dll` (RoadPilot-SDK) and copy it to `<game>\bin\win_x64\plugins\`, next to the RoadPilot telemetry plugin. Remove ETS2LA and other driving assistants.
+1. Build `roadpilot-input.dll` (RoadPilot-SDK) and copy it to `<game>\bin\win_x64\plugins\`, next to the RoadPilot telemetry plugin, with the game closed. Remove ETS2LA and other driving assistants.
 2. Bind the axes. Close RoadPilot, stand still with the parking brake on, open the game's control settings, and for each axis start the helper and then the binding:
 
    ```
    powershell -ExecutionPolicy Bypass -File tools\input-binding\send-axis.ps1 -Axis steering
    ```
+
+   The helper reports what the plugin accepted and what it handed to the game. If that succeeds and the wheel does not move, the axis is not bound: a freshly installed plugin moves nothing until you assign its axes. If the helper cannot connect or reports that nothing reached the game, look for `[roadpilot-input]` lines in `game.log.txt` (RoadPilot-SDK, `docs/PROTOCOL.md`).
 
    Then `-Axis throttle` and `-Axis brake`. In the game the steering axis must move the truck's wheel **left for a positive value**; invert it if it does not.
 

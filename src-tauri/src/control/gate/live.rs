@@ -56,8 +56,14 @@ impl OutputSwitch {
         self.written.load(SeqCst)
     }
 
-    fn report(&self, state: PipeState) {
-        self.state.store(state as u8, SeqCst);
+    /// Stores the state and logs changes, so that 30 writes per second do not flood the log.
+    fn report(&self, state: PipeState, error: Option<&std::io::Error>) {
+        if self.state.swap(state as u8, SeqCst) != state as u8 {
+            match error {
+                Some(e) => eprintln!("[roadpilot-input] pipe {state:?}: {e}"),
+                None => eprintln!("[roadpilot-input] pipe {state:?}"),
+            }
+        }
     }
 }
 
@@ -103,8 +109,8 @@ impl OutputPort for PipePort {
         if self.pipe.is_none() {
             match OpenOptions::new().write(true).open(self.path) {
                 Ok(pipe) => self.pipe = Some(pipe),
-                Err(_) => {
-                    self.switch.report(PipeState::Unavailable);
+                Err(e) => {
+                    self.switch.report(PipeState::Unavailable, Some(&e));
                     return Delivery::Failed;
                 }
             }
@@ -113,13 +119,14 @@ impl OutputPort for PipePort {
         let written = self.pipe.as_mut().map(|p| p.write(message));
         match written {
             Some(Ok(n)) if n == message.len() => {
-                self.switch.report(PipeState::Connected);
+                self.switch.report(PipeState::Connected, None);
                 self.switch.written.fetch_add(1, SeqCst);
                 Delivery::Written
             }
-            _ => {
+            other => {
                 self.pipe = None;
-                self.switch.report(PipeState::Failed);
+                let error = other.and_then(Result::err);
+                self.switch.report(PipeState::Failed, error.as_ref());
                 Delivery::Failed
             }
         }
