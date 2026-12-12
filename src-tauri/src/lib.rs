@@ -6,6 +6,7 @@ mod map;
 mod navigation;
 mod platform;
 mod telemetry;
+mod validation_export;
 
 use control::sender::NeutralRequests;
 use control_app::{ABORT_GRACE, ControlSlot, SHUTDOWN_GRACE, STATUS_EVENT, ShutdownOutcome};
@@ -63,6 +64,7 @@ fn register_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         navigation::nav_route,
         map::map_status,
         map::map_tile,
+        validation_export::save_validation_report,
     ])
 }
 
@@ -322,6 +324,18 @@ mod tests {
         };
         assert_eq!(&bytes[0..4], b"RPMT");
         assert_eq!(map::tiles::decode(&bytes).unwrap().4.len(), 1);
+        shutdown(&app);
+    }
+
+    #[test]
+    fn the_report_command_is_registered_and_refuses_a_path() {
+        let (app, webview) = app();
+        let refused = invoke(
+            &webview,
+            "save_validation_report",
+            json!({ "name": "../outside.json", "contents": "x" }),
+        );
+        assert_eq!(refused, Err(json!("invalid report file name")));
         shutdown(&app);
     }
 

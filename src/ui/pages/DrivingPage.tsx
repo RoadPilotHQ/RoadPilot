@@ -5,6 +5,7 @@ import { ControlPreview } from '../driving/ControlPreview'
 import { SimulationCard } from '../driving/SimulationCard'
 import { VehicleProfileCard } from '../driving/VehicleProfileCard'
 import { OverviewCards } from '../dashboard/OverviewCards'
+import { ValidationCard } from '../validation/ValidationCard'
 import { TruckView } from '../vehicle/TruckView'
 import { DataSourceBanner } from './pages'
 
@@ -17,7 +18,10 @@ export function DrivingPage() {
     <div className="dashboard driving">
       <DataSourceBanner />
       <div className="driving-layout">
-        <NavigationArea />
+        <div className="driving-main">
+          <NavigationArea />
+          <ValidationCard />
+        </div>
         <div className="driving-side">
           <TruckView />
           <ControlPreview />

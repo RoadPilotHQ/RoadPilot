@@ -81,6 +81,8 @@ Tried and rejected: shortening the lookahead in curves (no benefit), full unders
 
 ## Passive calibration
 
+To record a first drive in ATS and check the data these estimates rest on, see [ats-validation.md](ats-validation.md).
+
 The application observes every live frame and keeps at most 300 samples per relation. It sends nothing and asks for no manoeuvre.
 
 | Estimate                    | From                                                    | Needs                               |
