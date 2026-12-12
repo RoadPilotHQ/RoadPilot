@@ -3,6 +3,16 @@ import type { DevServerDeps, HttpAnswer, ProcessEntry, ServerHandle } from './de
 
 export declare function portOwners(port: number): Promise<number[]>
 export declare function descendants(pid: number): Promise<ProcessEntry[]>
+export declare function treeOf(
+  all: {
+    ProcessId: number
+    ParentProcessId: number
+    Name: string
+    CommandLine?: string | null
+    Created?: number | null
+  }[],
+  pid: number,
+): ProcessEntry[]
 export declare function isAlive(pid: number): boolean
 export declare function httpGet(url: string, timeoutMs: number): Promise<HttpAnswer>
 export declare function spawnServer(options: {

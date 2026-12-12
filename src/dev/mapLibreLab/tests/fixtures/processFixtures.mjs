@@ -5,6 +5,7 @@
  * test has no such function.
  */
 import { spawn } from 'node:child_process'
+import { createServer } from 'node:net'
 import { join } from 'node:path'
 
 // Vitest runs from the repository root (`import.meta.url` is not a file URL in its jsdom runs).
@@ -38,7 +39,23 @@ export function endTestOwnedProcess(pid) {
   }
 }
 
-/** A port in a range the app and Vite never use. */
-export function testPort() {
-  return 21_000 + Math.floor(Math.random() * 8_000)
+/** Whether a server can listen on the port now. */
+function bindable(port) {
+  return new Promise((resolve) => {
+    const server = createServer()
+    server.once('error', () => resolve(false))
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)))
+  })
+}
+
+/**
+ * A free port in a range the app and Vite never use. Each candidate is bound once first: Windows
+ * reserves whole port blocks (Hyper-V, WinNAT), where listening fails with EACCES.
+ */
+export async function testPort() {
+  for (let i = 0; i < 100; i++) {
+    const port = 21_000 + Math.floor(Math.random() * 8_000)
+    if (await bindable(port)) return port
+  }
+  throw new Error('no bindable test port found')
 }

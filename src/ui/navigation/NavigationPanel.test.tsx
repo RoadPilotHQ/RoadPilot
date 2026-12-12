@@ -143,42 +143,47 @@ describe('navigation panel', () => {
     expect(nav().getByRole('img', { name: 'Planned route and destination' })).toBeVisible()
   })
 
-  it('recalculates once the truck has stayed off the route, rate limited', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
-    try {
-      const ctx = setup(async () => ({ ...RAW, contentId: CONTENT }))
-      await live(ctx)
-      fireEvent.click(nav().getByRole('button', { name: 'Set destination' }))
-      click(600, 300)
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(0)
-      })
-      expect(nav().getByText('Navigating')).toBeVisible()
-      expect(screen.queryByText('Off route')).toBeNull()
-      // 300 units from the route.
-      // Frames keep arriving while the truck stays off the route.
-      const frames = async (seconds: number) => {
-        for (let i = 0; i < seconds; i++) {
-          const d = fullData()
-          d.position = { x: 50, y: 0, z: 300, headingDeg: 270, pitchDeg: 0, rollDeg: 0 }
-          await ctx.send({ status: 'connected', game: 'ets2', data: d })
-          await act(async () => {
-            await vi.advanceTimersByTimeAsync(1000)
-          })
+  // About thirty frames through the whole application: slow when the full suite shares the CPU.
+  it(
+    'recalculates once the truck has stayed off the route, rate limited',
+    { timeout: 30_000 },
+    async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+      try {
+        const ctx = setup(async () => ({ ...RAW, contentId: CONTENT }))
+        await live(ctx)
+        fireEvent.click(nav().getByRole('button', { name: 'Set destination' }))
+        click(600, 300)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0)
+        })
+        expect(nav().getByText('Navigating')).toBeVisible()
+        expect(screen.queryByText('Off route')).toBeNull()
+        // 300 units from the route.
+        // Frames keep arriving while the truck stays off the route.
+        const frames = async (seconds: number) => {
+          for (let i = 0; i < seconds; i++) {
+            const d = fullData()
+            d.position = { x: 50, y: 0, z: 300, headingDeg: 270, pitchDeg: 0, rollDeg: 0 }
+            await ctx.send({ status: 'connected', game: 'ets2', data: d })
+            await act(async () => {
+              await vi.advanceTimersByTimeAsync(1000)
+            })
+          }
         }
+        await frames(1)
+        expect(ctx.requests).toHaveLength(1)
+        await frames(11)
+        expect(ctx.requests).toHaveLength(2)
+        expect(ctx.requests[1]!.from).toEqual({ x: 50, z: 300 })
+        // A further recalculation waits for the rate limit.
+        await frames(5)
+        expect(ctx.requests).toHaveLength(2)
+        await frames(11)
+        expect(ctx.requests.length).toBeGreaterThanOrEqual(3)
+      } finally {
+        vi.useRealTimers()
       }
-      await frames(1)
-      expect(ctx.requests).toHaveLength(1)
-      await frames(11)
-      expect(ctx.requests).toHaveLength(2)
-      expect(ctx.requests[1]!.from).toEqual({ x: 50, z: 300 })
-      // A further recalculation waits for the rate limit.
-      await frames(5)
-      expect(ctx.requests).toHaveLength(2)
-      await frames(11)
-      expect(ctx.requests.length).toBeGreaterThanOrEqual(3)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
+    },
+  )
 })

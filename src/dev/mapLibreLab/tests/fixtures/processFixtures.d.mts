@@ -4,4 +4,4 @@ export declare const CWD: string
 export declare const IS_WINDOWS: boolean
 export declare function spawnUnrelatedNode(): number
 export declare function endTestOwnedProcess(pid: number): void
-export declare function testPort(): number
+export declare function testPort(): Promise<number>

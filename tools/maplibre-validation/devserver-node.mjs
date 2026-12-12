@@ -39,22 +39,32 @@ export async function portOwners(port) {
 export async function descendants(pid) {
   if (!Number.isInteger(pid)) throw new Error(`invalid pid ${pid}`)
   const json = ps(
-    `Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress`,
+    `Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,@{n='Created';e={ if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() } }} | ConvertTo-Json -Compress`,
   )
-  const all = [].concat(json ? JSON.parse(json) : [])
+  return treeOf([].concat(json ? JSON.parse(json) : []), pid)
+}
+
+/**
+ * The descendants of `pid` in a Windows process table. Windows keeps a dead parent's PID on its
+ * orphans, and PIDs are reused: a process created before its supposed parent is such an orphan of
+ * an earlier process, not a child, and neither it nor its children belong to the tree.
+ */
+export function treeOf(all, pid) {
   const out = []
-  const walk = (p) => {
+  const walk = (p, createdAt) => {
     for (const c of all.filter((x) => x.ParentProcessId === p && x.ProcessId !== p)) {
+      // An unknown creation time (parent already gone) cannot rule a child out.
+      if (createdAt != null && c.Created != null && c.Created < createdAt) continue
       out.push({
         pid: c.ProcessId,
         ppid: c.ParentProcessId,
         name: c.Name,
         cmd: String(c.CommandLine ?? '').slice(0, 400),
       })
-      walk(c.ProcessId)
+      walk(c.ProcessId, c.Created)
     }
   }
-  walk(pid)
+  walk(pid, all.find((x) => x.ProcessId === pid)?.Created)
   return out
 }
 

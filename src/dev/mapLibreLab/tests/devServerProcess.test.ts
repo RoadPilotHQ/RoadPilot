@@ -23,6 +23,7 @@ import {
   nodeDevServerDeps,
   portOwners,
   spawnServer,
+  treeOf,
 } from '../../../../tools/maplibre-validation/devserver-node.mjs'
 import {
   CWD,
@@ -66,7 +67,7 @@ function deps(mode: string, port: number, saved: string[] = []): DevServerDeps {
 
 /** Starts a fixture directly (no readiness checks) and returns what stopDevServer needs. */
 async function fixture(mode: string) {
-  const port = testPort()
+  const port = await testPort()
   const h = spawnServer({ script: FAKE_SERVER, args: [mode, String(port)], cwd: CWD })
   owned.push(h.pid)
   await listening(h)
@@ -83,7 +84,7 @@ const fast = { timeouts: { shutdown: 5_000, endpointDown: 3_000, poll: 100 } }
 
 describe.runIf(IS_WINDOWS)('dev server processes (real, Windows)', { timeout: 90_000 }, () => {
   it('full readiness against a real server: exact PID owns the port, pages and modules served', async () => {
-    const port = testPort()
+    const port = await testPort()
     const d = deps('normal', port)
     const server = await startDevServer(d, {
       origin: `http://127.0.0.1:${port}`,
@@ -109,7 +110,7 @@ describe.runIf(IS_WINDOWS)('dev server processes (real, Windows)', { timeout: 90
   })
 
   it('B1.5.4E: the real IPC switch replaces `/` after readiness; lab and modules unchanged; graceful stop', async () => {
-    const port = testPort()
+    const port = await testPort()
     const base = `http://127.0.0.1:${port}`
     const d = deps('normal', port)
     const server = await startDevServer(d, {
@@ -216,5 +217,30 @@ describe.runIf(IS_WINDOWS)('dev server processes (real, Windows)', { timeout: 90
     const stop = await stopDevServer(deps('child', f.port), f.server, fast)
     expect(stop.verdict).toBe('PASS')
     expect(isAlive(other)).toBe(true)
+  })
+})
+
+describe('process tree', () => {
+  const entry = (ProcessId: number, ParentProcessId: number, Created: number) => ({
+    ProcessId,
+    ParentProcessId,
+    Created,
+    Name: `p${ProcessId}`,
+  })
+
+  it('leaves out older processes that carry a reused parent PID', () => {
+    const all = [
+      entry(10, 1, 500),
+      entry(11, 10, 600),
+      // Started before PID 10 existed: its parent was an earlier process with that PID.
+      entry(12, 10, 100),
+      entry(13, 12, 700),
+      entry(14, 11, 650),
+    ]
+    expect(treeOf(all, 10).map((p) => p.pid)).toEqual([11, 14])
+  })
+
+  it('still lists the children of a parent that has already exited', () => {
+    expect(treeOf([entry(11, 10, 600)], 10).map((p) => p.pid)).toEqual([11])
   })
 })
