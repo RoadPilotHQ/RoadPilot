@@ -2,7 +2,7 @@
 
 RoadPilot can steer, accelerate and brake a truck along a planned route through the RoadPilot Input plugin ([RoadPilot-SDK](https://github.com/RoadPilotHQ/RoadPilot-SDK)).
 
-**Status: tested in simulation only. It has never controlled a truck in ATS or ETS2.** Do not expect it to work on the first attempt: the axis bindings, the steering sign and range, the pedal response and the map alignment are unverified in a game.
+**Status: tested in simulation only. It has never controlled a truck in ATS or ETS2.** Do not expect it to work on the first attempt: the input plugin, the steering sign and range, the pedal response and the map alignment are unverified in a game.
 
 Single player only. Multiplayer mods generally forbid autopilots.
 
@@ -57,17 +57,15 @@ Live output is off at every start of the application and can only be selected wh
 ## Setup
 
 1. Build `roadpilot-input.dll` (RoadPilot-SDK) and copy it to `<game>\bin\win_x64\plugins\`, next to the RoadPilot telemetry plugin, with the game closed. Remove ETS2LA and other driving assistants.
-2. Bind the axes. Close RoadPilot, stand still with the parking brake on, open the game's control settings, and for each axis start the helper and then the binding:
+2. Check the axes. No controller selection or binding is needed: the plugin is a semantical input device that feeds the game's steering, throttle and brake directly. If an earlier version had you select _RoadPilot Input_ as a controller, set the input type back to your own. Close RoadPilot, stand still with the parking brake on and run:
 
    ```
-   powershell -ExecutionPolicy Bypass -File tools\input-binding\send-axis.ps1 -Axis steering
+   powershell -ExecutionPolicy Bypass -File tools\input-binding\send-axis.ps1 -Axis steering -Delay 10
    ```
 
-   The helper reports what the plugin accepted and what it handed to the game. If that succeeds and the wheel does not move, the axis is not bound: a freshly installed plugin moves nothing until you assign its axes. If the helper cannot connect or reports that nothing reached the game, look for `[roadpilot-input]` lines in `game.log.txt` (RoadPilot-SDK, `docs/PROTOCOL.md`).
+   Click into the game during the delay. Then `-Axis throttle` and `-Axis brake`. A positive steering value must turn the truck's wheel **left** (the helper's wave starts positive); if it turns right first, stop here. The helper reports what the plugin accepted and what it handed to the game. If it cannot connect or reports that nothing reached the game, look for `[roadpilot-input]` lines in `game.log.txt` (RoadPilot-SDK, `docs/PROTOCOL.md`).
 
-   Then `-Axis throttle` and `-Axis brake`. In the game the steering axis must move the truck's wheel **left for a positive value**; invert it if it does not.
-
-3. Use an automatic gearbox, engine on. Check that your own wheel or keyboard still works while the RoadPilot axes are bound.
+3. Use an automatic gearbox, engine on. Check that your own wheel or keyboard still works with the plugin installed.
 
 ## Test levels
 

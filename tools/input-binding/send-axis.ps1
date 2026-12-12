@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Moves one axis of the RoadPilot input plugin, to bind it in ATS or ETS2 and to check it.
+    Moves one axis of the RoadPilot input plugin, to check it in ATS or ETS2.
 
 .DESCRIPTION
     Writes protocol v2 messages (RoadPilot-SDK, docs/PROTOCOL.md) every 30 ms. It bypasses all
@@ -11,8 +11,8 @@
     what it handed to the game, and fails if that did not happen. An older plugin only
     receives; the script says so and cannot confirm delivery.
 
-    Whether the truck reacts also depends on the axis being bound in the game's controls
-    options. No script can bind it.
+    The plugin needs no controller selection or axis binding in the game. It may not be read
+    while the game is paused or in the background.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File send-axis.ps1 -Axis steering
@@ -154,10 +154,11 @@ if ($acknowledged) {
         $status.Accepted, $status.Rejected, $Axis, $delivered)
     if ($status.Accepted -eq 0) { throw 'The plugin accepted no command.' }
     if (-not $polled) {
-        throw ('The game never asked the device for input. Is it paused, in a menu or in the background, ' +
-            'or is the RoadPilot Input device not active?')
+        throw ('The game never asked the device for input while the script ran. Click into the game ' +
+            'window and drive view, then run again. If it still happens, send the [roadpilot-input] ' +
+            'lines of game.log.txt.')
     }
     if ($delivered -eq 0) { throw "The plugin handed no $Axis to the game." }
-    Write-Host ("If nothing moved in the game, the $Axis axis is not bound: Options > Controls, " +
-        'select RoadPilot Input and assign the axis while this script runs.')
+    Write-Host ('The game received the values. If nothing moved, check that the installed ' +
+        'roadpilot-input.dll is the current one and restart the game.')
 }

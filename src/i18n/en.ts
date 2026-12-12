@@ -864,9 +864,9 @@ export const en = {
   'autonomy.stopReason.noRoute': 'No route to follow.',
   'autonomy.stopReason.offRoute': 'Too far from the route, or facing the wrong way.',
   'autonomy.stopReason.steeringReversed':
-    'The wheels turned against the command. Check the direction of the steering binding.',
+    'The wheels turned against the command. Check the steering direction of the input plugin.',
   'autonomy.stopReason.steeringIneffective':
-    'The wheels did not react. Check that the RoadPilot steering axis is bound.',
+    'The wheels did not react. Check that the current RoadPilot input plugin is installed and the game is in the foreground.',
   'autonomy.stopReason.driverOverride': 'You braked: control released.',
   'autonomy.stopReason.parkingBrake': 'The parking brake is on.',
   'autonomy.stopReason.reversing': 'The truck is rolling backwards.',
