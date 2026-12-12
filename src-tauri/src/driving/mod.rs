@@ -88,15 +88,18 @@ impl Driving {
     pub fn source(&self) -> Box<dyn RequestSource> {
         Box::new(Source {
             driving: self.clone(),
-            last: ControlRequest {
-                steering: None,
-                throttle: 0.0,
-                brake: 0.0,
-            },
+            last: IDLE,
             done: false,
         })
     }
 }
+
+/// Asks for nothing.
+const IDLE: ControlRequest = ControlRequest {
+    steering: None,
+    throttle: 0.0,
+    brake: 0.0,
+};
 
 struct Source {
     driving: Driving,
@@ -126,6 +129,8 @@ impl RequestSource for Source {
     }
 
     fn activated(&mut self) {
+        // A request of an earlier drive must never stand in for the first one of this drive.
+        self.last = IDLE;
         let observe_only = !self.driving.output.is_live();
         let mut pilot = self.driving.pilot();
         pilot.reset();
@@ -184,6 +189,7 @@ mod tests {
             driving.pilot().set_settings(pilot::Settings {
                 target_mps: 4.0,
                 lane_offset_m: 0.0,
+                ..pilot::Settings::default()
             });
             driving
                 .pilot()
@@ -277,6 +283,72 @@ mod tests {
         rig.run(120);
         assert_eq!(rig.core.state(), State::Fault);
         assert_eq!(rig.driving.output.written(), 0);
+    }
+
+    fn throttle(rig: &Rig) -> f32 {
+        rig.driving.pilot().telemetry().throttle
+    }
+
+    fn engaged() -> Rig {
+        let mut rig = Rig::new();
+        rig.run(200);
+        assert!(rig.command(Command::Arm));
+        assert!(rig.command(Command::Activate));
+        rig
+    }
+
+    #[test]
+    fn telemetry_loss_and_an_emergency_end_the_throttle() {
+        // The simulated truck stays at 3 m/s with a 4 m/s target.
+        let mut rig = engaged();
+        rig.run(1_000);
+        assert!(throttle(&rig) > 0.05, "{}", throttle(&rig));
+        request_stop(&rig.driving, &rig.core.status(rig.now()), true);
+        rig.run(40);
+        let t = rig.driving.pilot().telemetry();
+        assert_eq!((t.throttle, t.brake), (0.0, 1.0));
+
+        // No more frames: the state is stale, control faults and nothing more is computed.
+        let mut rig = engaged();
+        rig.run(1_000);
+        let before = rig.core.stats().commands_encoded;
+        for _ in 0..100 {
+            rig.ms += 4;
+            let now = rig.now();
+            rig.watchdog.liveness().beat(now);
+            if rig.ms.is_multiple_of(40) {
+                rig.core.tick(now);
+            }
+            rig.gate.step(now);
+        }
+        assert_eq!(rig.core.state(), State::Fault);
+        // At most the ticks within the permitted frame age of 150 ms.
+        assert!(rig.core.stats().commands_encoded - before <= 4);
+    }
+
+    #[test]
+    fn a_new_activation_never_repeats_the_last_drives_request() {
+        let driving = Driving::default();
+        let mut source = driving.source();
+        driving
+            .pilot()
+            .set_path(pilot::Path::new([[0.0, 0.0], [0.0, -500.0]]));
+        let mut frame = slow_frame(7, 1, 1_000);
+        frame.truck.as_mut().unwrap().speed_mps = Some(0.0);
+        let p = frame.placement.as_mut().unwrap();
+        (p.x, p.z, p.heading) = (0.0, 0.0, 0.0);
+        let state = VehicleState::from_frame(&frame).unwrap();
+        source.activated();
+        let mut last = IDLE;
+        for _ in 0..100 {
+            last = source.next_request(&state);
+        }
+        assert!(last.throttle > 0.1, "{last:?}");
+        source.activated();
+        // The application holds the controller during the first tick of the new drive.
+        let held = driving.pilot();
+        assert_eq!(source.next_request(&state), IDLE);
+        drop(held);
     }
 
     #[test]

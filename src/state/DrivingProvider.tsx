@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { createDefaultDrivingBridge, type DrivingBridge } from '@/backend/drivingSource'
-import type { DrivingStatus } from '@/domain/autonomy'
+import type { DrivingSettings, DrivingStatus } from '@/domain/autonomy'
 import { useNavigation } from './NavigationProvider'
 
 /** How often the driving status is read (ms). The controller itself runs in the backend. */
@@ -12,7 +12,7 @@ interface DrivingValue {
   available: boolean
   /** The last refused request, as the backend worded it. */
   error: string | null
-  configure(targetKmh: number, laneOffsetM: number): void
+  configure(settings: DrivingSettings): void
   setLive(live: boolean): void
   stop(emergency: boolean): void
 }
@@ -68,7 +68,7 @@ export function DrivingProvider({
       status,
       available: bridge !== null,
       error,
-      configure: (targetKmh, laneOffsetM) => run(bridge?.configure(targetKmh, laneOffsetM)),
+      configure: (settings) => run(bridge?.configure(settings)),
       setLive: (live) => run(bridge?.setLive(live)),
       stop: (emergency) => run(bridge?.stop(emergency)),
     }

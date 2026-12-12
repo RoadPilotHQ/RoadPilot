@@ -26,8 +26,17 @@ export type StopCode =
   | 'driverOverride'
   | 'parkingBrake'
   | 'reversing'
+  | 'invalidTelemetry'
 
 export type PipeCode = 'idle' | 'connected' | 'unavailable' | 'failed'
+
+/** What the user can set; the backend bounds every value. */
+export interface DrivingSettings {
+  targetKmh: number
+  laneOffsetM: number
+  maxAccelMps2: number
+  maxThrottle: number
+}
 
 export interface DrivingStatus {
   state: DrivingStateCode
@@ -37,6 +46,8 @@ export interface DrivingStatus {
   hasRoute: boolean
   targetKmh: number
   laneOffsetM: number
+  maxAccelMps2: number
+  maxThrottle: number
   telemetry: {
     stop: StopCode | null
     targetMps: number

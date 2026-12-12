@@ -27,10 +27,27 @@ telemetry --> control core (40 ms)  <-- route, settings (from the UI, on change)
                  '--> pipe port --> roadpilot-input plugin --> game
 ```
 
-- `src-tauri/src/driving/pilot.rs`: pure controller. Pure pursuit steering, curve speed from the route geometry (1.2 m/s² lateral, 0.9 m/s² planned braking), PI throttle and proportional braking.
+- `src-tauri/src/driving/pilot.rs`: pure controller. Pure pursuit steering, curve speed from the route geometry (1.2 m/s² lateral, 0.9 m/s² planned braking), acceleration-limited PI throttle (below) and proportional braking.
 - `src-tauri/src/control/`: the supervised pipeline of [control.md](control.md), unchanged in its rules. The controller is its request source.
 - `src-tauri/src/control/gate/live.rs`: the only code that writes to the plugin, and only while live output is selected.
 - The UI (`src/ui/autonomy/`) configures, starts and stops. It is not part of the control loop.
+
+## Throttle and acceleration
+
+The throttle control does not work on the target speed directly but on an aimed-for speed:
+
+- It starts at the truck's own speed and rises by at most the **acceleration limit** (default 0.5 m/s², selectable 0.2–1.5).
+- It is never more than 0.8 m/s ahead of the truck, and tapers near the target.
+- PI throttle on the difference (0.25 per m/s, integral 0.04 per m/s and second). The integral is held while the output cannot follow or the truck already gains speed about as planned.
+- Measured acceleration above the limit takes throttle away.
+- The throttle never exceeds the **throttle limit** (default 40 %, selectable 20–60 %; the pipeline's command limit stays 60 %) and rises by at most 20 % per second. Releasing is immediate.
+- More than 0.4 m/s above the target, the throttle is zero and the brake is applied in proportion (at most 0.6). Both pedals are never requested together.
+
+The acceleration limit is a control goal, not a guarantee: a downhill road or a very light truck can exceed it for a moment.
+
+**Dry run with a standing truck:** nothing is sent, so the truck never answers and the controller presses harder. From 0 km/h with a 15 km/h target the panel shows about 14 % after 1 s, 26 % after 2.5 s, 34 % after 5 s and stays at the 40 % limit from about 10 s. This is expected.
+
+**Simulated, not measured in a game:** with three simple truck models and targets of 5, 10 and 15 km/h, the highest acceleration was 0.5 m/s² and the highest overshoot about 1 km/h.
 
 ## States
 
@@ -45,12 +62,13 @@ telemetry --> control core (40 ms)  <-- route, settings (from the UI, on change)
 | Your brake, clearly above the controller's   | Release at once                                      |
 | Wheels turn against or ignore the command    | Steering centred, brake to a standstill, release     |
 | Pause, stale or invalid telemetry, reconnect | Fault: release at once, **no braking**               |
+| A value that is not a number reaches control | Release at once, **no braking**, then disarm         |
 | Speed above 50 km/h                          | Fault: release at once                               |
 | Control loop silent, output not writable     | Gate cut: disarm; the plugin also times out (150 ms) |
 
 _Release controls now_ disarms immediately from any state. **In a fault the truck is not braked**: without trustworthy telemetry RoadPilot lets go, and you must drive.
 
-Limits for autonomous driving: steering ±0.5 (rate 0.8/s), throttle 0.6, brake 1.0, speed cap 14 m/s, selectable top speed 5–40 km/h. These are wider than the pipeline's earlier test defaults (0.15, 0.10, 5 m/s).
+Limits for autonomous driving: steering ±0.5 (rate 0.8/s), throttle 0.6 (the controller itself stops at the selected throttle limit), brake 1.0, speed cap 14 m/s, selectable top speed 5–40 km/h. These are wider than the pipeline's earlier test defaults (0.15, 0.10, 5 m/s).
 
 Live output is off at every start of the application and can only be selected while disabled. Driving starts only with _Start driving_.
 
@@ -103,3 +121,5 @@ Before level 3, do a dry run on the same road: the panel then shows what would b
 - No lane data in the running application, so the lane offset must be chosen by hand and is wrong on roads of other widths. Sharp junction turns will likely leave the lane.
 - The route has no elevation; hills are not anticipated.
 - Reaction to the player's steering is not implemented.
+- The player's throttle is not detected, and a truck that does not move despite throttle (neutral, blocked) is not stopped: the throttle rises to its limit and stays.
+- The throttle gains and limits are not tuned against a real truck.

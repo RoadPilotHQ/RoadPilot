@@ -25,6 +25,8 @@ pub struct DrivingStatus {
     has_route: bool,
     target_kmh: f32,
     lane_offset_m: f32,
+    max_accel_mps2: f32,
+    max_throttle: f32,
     telemetry: Telemetry,
 }
 
@@ -47,6 +49,8 @@ fn status_of(driving: &Driving, slot: &ControlSlot) -> DrivingStatus {
         has_route,
         target_kmh: settings.target_mps * 3.6,
         lane_offset_m: settings.lane_offset_m,
+        max_accel_mps2: settings.max_accel_mps2,
+        max_throttle: settings.max_throttle,
         telemetry,
     }
 }
@@ -64,13 +68,21 @@ pub fn driving_configure(
     driving: tauri::State<'_, Driving>,
     target_kmh: f32,
     lane_offset_m: f32,
+    max_accel_mps2: f32,
+    max_throttle: f32,
 ) -> Result<(), String> {
-    if !(target_kmh.is_finite() && lane_offset_m.is_finite()) {
+    if ![target_kmh, lane_offset_m, max_accel_mps2, max_throttle]
+        .iter()
+        .all(|v| v.is_finite())
+    {
         return Err("values must be finite".into());
     }
     driving.pilot().set_settings(Settings {
         target_mps: target_kmh.clamp(MIN_TARGET_KMH, MAX_TARGET_KMH) / 3.6,
         lane_offset_m: lane_offset_m.clamp(-MAX_LANE_OFFSET_M, MAX_LANE_OFFSET_M),
+        // Bounded by the controller itself.
+        max_accel_mps2,
+        max_throttle,
     });
     Ok(())
 }

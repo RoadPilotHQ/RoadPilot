@@ -14,6 +14,8 @@ const status: DrivingStatus = {
   hasRoute: true,
   targetKmh: 15,
   laneOffsetM: 2.5,
+  maxAccelMps2: 0.5,
+  maxThrottle: 0.4,
   telemetry: {
     stop: null,
     targetMps: 0,
@@ -74,4 +76,28 @@ it('arms and activates only on Start, and always offers the emergency stop', asy
   expect(sent).toEqual(['arm', 'activate'])
   await click(card().getByRole('button', { name: 'Emergency stop' }))
   expect(driving.stop).toHaveBeenCalledWith(true)
+})
+
+it('shows the acceleration and throttle limits and sends a change with the other settings', async () => {
+  const { card, driving } = await open()
+  const accel = card().getByRole('slider', { name: 'Accelerate at most 0.5 m/s²' })
+  await act(async () => {
+    fireEvent.change(accel, { target: { value: '0.8' } })
+  })
+  expect(driving.configure).toHaveBeenLastCalledWith({
+    targetKmh: 15,
+    laneOffsetM: 2.5,
+    maxAccelMps2: 0.8,
+    maxThrottle: 0.4,
+  })
+  const throttle = card().getByRole('slider', { name: 'Throttle at most 40 %' })
+  await act(async () => {
+    fireEvent.change(throttle, { target: { value: '30' } })
+  })
+  expect(driving.configure).toHaveBeenLastCalledWith({
+    targetKmh: 15,
+    laneOffsetM: 2.5,
+    maxAccelMps2: 0.5,
+    maxThrottle: 0.3,
+  })
 })

@@ -844,6 +844,8 @@ export const en = {
   'autonomy.maneuver': 'Next maneuver',
   'autonomy.targetSetting': 'Top speed {value} km/h',
   'autonomy.offsetSetting': 'Drive {value} m right of the route line',
+  'autonomy.accelSetting': 'Accelerate at most {value} m/s²',
+  'autonomy.throttleSetting': 'Throttle at most {value}',
   'autonomy.understood': 'I am ready to take over, and RoadPilot may control my truck',
   'autonomy.toLive': 'Enable live output',
   'autonomy.toDryRun': 'Back to dry run',
@@ -870,6 +872,7 @@ export const en = {
   'autonomy.stopReason.driverOverride': 'You braked: control released.',
   'autonomy.stopReason.parkingBrake': 'The parking brake is on.',
   'autonomy.stopReason.reversing': 'The truck is rolling backwards.',
+  'autonomy.stopReason.invalidTelemetry': 'Invalid telemetry: control released.',
 
   'control.title': 'Control',
   'control.mode.dryRun': 'Dry Run',

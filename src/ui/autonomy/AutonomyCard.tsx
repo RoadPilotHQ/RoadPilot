@@ -44,6 +44,13 @@ export function AutonomyCard() {
   const engaged = controlState === 'armed' || controlState === 'active'
   const safety = control.status?.lastSafetyEvent
 
+  const settings = {
+    targetKmh: status?.targetKmh ?? 15,
+    laneOffsetM: status?.laneOffsetM ?? 2.5,
+    maxAccelMps2: status?.maxAccelMps2 ?? 0.5,
+    maxThrottle: status?.maxThrottle ?? 0.4,
+  }
+
   const start = async () => {
     const armed = controlState === 'armed' ? null : await request('arm')
     if (armed === null || armed.outcome === 'accepted') await request('activate')
@@ -171,7 +178,7 @@ export function AutonomyCard() {
           step={5}
           disabled={!status}
           value={Math.round(status?.targetKmh ?? 15)}
-          onChange={(e) => configure(Number(e.target.value), status?.laneOffsetM ?? 2.5)}
+          onChange={(e) => configure({ ...settings, targetKmh: Number(e.target.value) })}
         />
       </label>
       <label className="autonomy-setting">
@@ -183,7 +190,31 @@ export function AutonomyCard() {
           step={0.5}
           disabled={!status}
           value={status?.laneOffsetM ?? 2.5}
-          onChange={(e) => configure(status?.targetKmh ?? 15, Number(e.target.value))}
+          onChange={(e) => configure({ ...settings, laneOffsetM: Number(e.target.value) })}
+        />
+      </label>
+      <label className="autonomy-setting">
+        {f.t('autonomy.accelSetting', { value: f.number(settings.maxAccelMps2, 1) })}
+        <input
+          type="range"
+          min={0.2}
+          max={1.5}
+          step={0.1}
+          disabled={!status}
+          value={Math.round(settings.maxAccelMps2 * 10) / 10}
+          onChange={(e) => configure({ ...settings, maxAccelMps2: Number(e.target.value) })}
+        />
+      </label>
+      <label className="autonomy-setting">
+        {f.t('autonomy.throttleSetting', { value: percent(settings.maxThrottle) })}
+        <input
+          type="range"
+          min={20}
+          max={60}
+          step={5}
+          disabled={!status}
+          value={Math.round(settings.maxThrottle * 100)}
+          onChange={(e) => configure({ ...settings, maxThrottle: Number(e.target.value) / 100 })}
         />
       </label>
 

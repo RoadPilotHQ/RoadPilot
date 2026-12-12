@@ -37,12 +37,67 @@ pub const MAX_OFFSET_M: f32 = 12.0;
 /// Full-scale brake deceleration assumed for planned braking.
 const BRAKE_FULL_DECEL: f32 = 5.0;
 
+/// Selectable maximum acceleration while driving under power (m/s²).
+pub const MIN_MAX_ACCEL: f32 = 0.2;
+pub const MAX_MAX_ACCEL: f32 = 1.5;
+pub const DEFAULT_MAX_ACCEL: f32 = 0.5;
+/// Selectable throttle limit. The upper end equals the application's command limit.
+pub const MIN_THROTTLE_LIMIT: f32 = 0.2;
+pub const MAX_THROTTLE_LIMIT: f32 = 0.6;
+pub const DEFAULT_THROTTLE_LIMIT: f32 = 0.4;
+/// How fast the throttle may rise (per second). Releasing it is immediate.
+const THROTTLE_RISE_PER_S: f32 = 0.2;
+/// The speed the controller aims for is never further above the truck's than this (m/s), so
+/// that a truck which does not respond cannot build up a large demand.
+const SPEED_LEAD: f32 = 0.8;
+/// Near the target the aimed-for speed closes the remaining difference at this rate (1/s),
+/// but not slower than [`MIN_APPROACH_ACCEL`].
+const APPROACH_GAIN: f32 = 0.5;
+const MIN_APPROACH_ACCEL: f32 = 0.1;
+const THROTTLE_P: f32 = 0.25;
+const THROTTLE_I: f32 = 0.04;
+/// Throttle taken away per m/s² of measured acceleration above the limit.
+const ACCEL_GOVERNOR: f32 = 0.4;
+/// Time constant of the measured acceleration's low-pass filter (s).
+const ACCEL_FILTER_S: f32 = 0.3;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     /// Target speed (m/s).
     pub target_mps: f32,
     /// How far right of the route's centre line to drive (m).
     pub lane_offset_m: f32,
+    /// Acceleration the throttle control aims not to exceed (m/s²).
+    pub max_accel_mps2: f32,
+    /// Highest throttle the controller asks for, 0..1.
+    pub max_throttle: f32,
+}
+
+impl Settings {
+    /// Brings the acceleration and throttle limits into their selectable ranges; a value that
+    /// is not a number becomes the default.
+    fn bounded(mut self) -> Self {
+        let bound = |v: f32, lo: f32, hi: f32, default: f32| {
+            if v.is_finite() {
+                v.clamp(lo, hi)
+            } else {
+                default
+            }
+        };
+        self.max_accel_mps2 = bound(
+            self.max_accel_mps2,
+            MIN_MAX_ACCEL,
+            MAX_MAX_ACCEL,
+            DEFAULT_MAX_ACCEL,
+        );
+        self.max_throttle = bound(
+            self.max_throttle,
+            MIN_THROTTLE_LIMIT,
+            MAX_THROTTLE_LIMIT,
+            DEFAULT_THROTTLE_LIMIT,
+        );
+        self
+    }
 }
 
 impl Default for Settings {
@@ -50,6 +105,8 @@ impl Default for Settings {
         Self {
             target_mps: 15.0 / 3.6,
             lane_offset_m: 2.5,
+            max_accel_mps2: DEFAULT_MAX_ACCEL,
+            max_throttle: DEFAULT_THROTTLE_LIMIT,
         }
     }
 }
@@ -100,6 +157,8 @@ pub enum Stop {
     DriverOverride,
     ParkingBrake,
     Reversing,
+    /// The observation contained a value that is not a number.
+    InvalidTelemetry,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -243,6 +302,12 @@ pub struct Pilot {
     throttle: f32,
     brake: f32,
     integral: f32,
+    /// The speed currently aimed for on the way to the target; `None` until the first tick
+    /// under power, which starts it at the truck's own speed.
+    setpoint: Option<f32>,
+    last_speed: Option<f32>,
+    /// Filtered measured acceleration (m/s²).
+    accel: f32,
     steering: f32,
     /// Seconds the wheels have disagreed with, or ignored, the command.
     reversed_s: f32,
@@ -257,7 +322,7 @@ impl Pilot {
     }
 
     pub fn set_settings(&mut self, settings: Settings) {
-        self.settings = settings;
+        self.settings = settings.bounded();
     }
 
     /// A new or recalculated route; progress is acquired again.
@@ -301,6 +366,9 @@ impl Pilot {
         self.throttle = 0.0;
         self.brake = 0.0;
         self.integral = 0.0;
+        self.setpoint = None;
+        self.last_speed = None;
+        self.accel = 0.0;
         self.steering = 0.0;
         self.reversed_s = 0.0;
         self.ineffective_s = 0.0;
@@ -319,7 +387,7 @@ impl Pilot {
     /// (Holding the brake at a standstill could make an automatic gearbox reverse.)
     pub fn wants_disarm(&self) -> bool {
         match self.stop {
-            Some(Stop::DriverOverride) => true,
+            Some(Stop::DriverOverride | Stop::InvalidTelemetry) => true,
             Some(_) => self.telemetry.speed_mps.abs() < 0.2,
             None => false,
         }
@@ -327,6 +395,12 @@ impl Pilot {
 
     /// One control tick.
     pub fn step(&mut self, o: &Observation) -> ControlRequest {
+        if ![o.x, o.z, o.heading_deg, o.speed_mps]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            return self.let_go();
+        }
         let speed = o.speed_mps.max(0.0);
         if o.speed_mps < -0.5 {
             self.request_stop(Stop::Reversing);
@@ -450,8 +524,44 @@ impl Pilot {
         }
     }
 
+    /// Nothing can be judged from a value that is not a number: release every pedal and
+    /// centre the steering, without braking, and ask to be disarmed.
+    fn let_go(&mut self) -> ControlRequest {
+        self.stop = Some(Stop::InvalidTelemetry);
+        (self.throttle, self.brake, self.steering) = (0.0, 0.0, 0.0);
+        self.integral = 0.0;
+        self.setpoint = None;
+        self.last_speed = None;
+        self.telemetry = Telemetry {
+            phase: Phase::Stopping,
+            stop: self.stop,
+            ..Telemetry::default()
+        };
+        ControlRequest {
+            steering: Some(0.0),
+            throttle: 0.0,
+            brake: 0.0,
+        }
+    }
+
+    /// Moves the aimed-for speed one tick towards `target` and returns it.
+    fn advance_setpoint(&mut self, speed: f32, target: f32) -> f32 {
+        let from = self.setpoint.unwrap_or(speed);
+        let rate = ((target - from) * APPROACH_GAIN)
+            .max(MIN_APPROACH_ACCEL)
+            .min(self.settings.max_accel_mps2);
+        let next = (from + rate * DT).min(target).min(speed + SPEED_LEAD);
+        self.setpoint = Some(next);
+        next
+    }
+
     fn longitudinal(&mut self, speed: f32, target: f32) {
-        let error = target - speed;
+        let measured = self.last_speed.map_or(0.0, |last| (speed - last) / DT);
+        self.last_speed = Some(speed);
+        self.accel += (measured - self.accel) * (DT / (ACCEL_FILTER_S + DT));
+
+        let limit = self.settings.max_throttle;
+        let over = speed - target;
         let (mut throttle, mut brake) = (0.0, 0.0);
         if self.stop == Some(Stop::Emergency) {
             brake = 1.0;
@@ -461,20 +571,39 @@ impl Pilot {
             } else {
                 0.35
             };
-        } else if error < -0.4 {
+        } else if over > 0.4 {
             // Planned deceleration, stronger the further above the target.
-            brake = ((PLAN_DECEL + 0.5 * -error) / BRAKE_FULL_DECEL).min(0.6);
+            brake = ((PLAN_DECEL + 0.5 * over) / BRAKE_FULL_DECEL).min(0.6);
         } else {
-            self.integral = (self.integral + 0.06 * error * DT).clamp(0.0, 0.6);
-            throttle = (0.18 * error + self.integral).clamp(0.0, 1.0);
+            let error = self.advance_setpoint(speed, target) - speed;
+            let excess = self.accel - self.settings.max_accel_mps2;
+            let raw = THROTTLE_P * error + self.integral;
+            // The integral does not grow while the output cannot follow it, nor while the
+            // truck is already gaining speed about as fast as planned (it would overshoot).
+            let planned = ((target - speed) * APPROACH_GAIN)
+                .max(MIN_APPROACH_ACCEL)
+                .min(self.settings.max_accel_mps2);
+            let held = raw >= limit
+                || raw > self.throttle + THROTTLE_RISE_PER_S * DT
+                || excess > 0.0
+                || self.accel > 0.8 * planned;
+            if !(held && error > 0.0) {
+                self.integral = (self.integral + THROTTLE_I * error * DT).clamp(0.0, limit);
+            }
+            throttle = THROTTLE_P * error + self.integral;
+            if excess > 0.0 {
+                throttle = throttle.min(self.throttle) - ACCEL_GOVERNOR * excess * DT;
+            }
+            throttle = throttle.clamp(0.0, limit);
         }
         if brake > 0.0 {
             self.integral = 0.0;
+            self.setpoint = None;
             self.throttle = 0.0;
         }
         // Smooth changes; releasing is immediate, and so is emergency braking.
         let slew = |from: f32, to: f32, per_s: f32| to.min(from + per_s * DT);
-        self.throttle = slew(self.throttle, throttle, 0.4);
+        self.throttle = slew(self.throttle, throttle, THROTTLE_RISE_PER_S);
         self.brake = if self.stop == Some(Stop::Emergency) {
             brake
         } else {
@@ -579,6 +708,7 @@ mod tests {
         p.set_settings(Settings {
             target_mps: target_kmh / 3.6,
             lane_offset_m: 0.0,
+            ..Settings::default()
         });
         p.set_path(Some(corner()));
         p
@@ -649,6 +779,7 @@ mod tests {
         p.set_settings(Settings {
             target_mps: 30.0 / 3.6,
             lane_offset_m: 2.5,
+            ..Settings::default()
         });
         let mut truck = Truck::at(0.0, 0.0, 0.0);
         drive(&mut p, &mut truck, 250);
@@ -712,6 +843,227 @@ mod tests {
         let r = p.step(&truck.o);
         assert_eq!((r.brake, r.steering), (0.0, Some(0.0)));
         assert!(p.wants_disarm());
+    }
+
+    /// A straight road heading north, long enough not to end during a test.
+    fn straight(target_kmh: f32) -> Pilot {
+        let mut p = Pilot::default();
+        p.set_settings(Settings {
+            target_mps: target_kmh / 3.6,
+            lane_offset_m: 0.0,
+            ..Settings::default()
+        });
+        p.set_path(Path::new([[0.0, 0.0], [0.0, -2300.0]]));
+        p
+    }
+
+    /// Longitudinal behaviour only: `gain` m/s² per unit of throttle above `dead_zone`.
+    /// Returns (speed, throttle, brake) of every tick.
+    fn run(
+        p: &mut Pilot,
+        speed: &mut f32,
+        gain: f32,
+        dead_zone: f32,
+        ticks: usize,
+    ) -> Vec<(f32, f32, f32)> {
+        let mut z = -p.telemetry().along_m;
+        (0..ticks)
+            .map(|_| {
+                let r = p.step(&Observation {
+                    z,
+                    speed_mps: *speed,
+                    ..Observation::default()
+                });
+                assert!(r.throttle == 0.0 || r.brake == 0.0, "both pedals: {r:?}");
+                let accel = (r.throttle - dead_zone).max(0.0) * gain - r.brake * 5.0 - 0.05;
+                *speed = (*speed + accel * DT).max(0.0);
+                z -= *speed * DT;
+                (*speed, r.throttle, r.brake)
+            })
+            .collect()
+    }
+
+    fn highest_accel(trace: &[(f32, f32, f32)]) -> f32 {
+        // Over one second, as a passenger would feel it.
+        trace
+            .windows(26)
+            .map(|w| w[25].0 - w[0].0)
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn starting_from_standstill_raises_the_throttle_gently() {
+        let mut p = straight(15.0);
+        // A truck that never moves, as in a dry run with the truck standing.
+        p.observe_only = true;
+        let o = Observation::default();
+        let trace: Vec<f32> = (0..1500).map(|_| p.step(&o).throttle).collect();
+        assert!(
+            trace[0] > 0.0 && trace[0] <= THROTTLE_RISE_PER_S * DT + 1e-6,
+            "{}",
+            trace[0]
+        );
+        for w in trace.windows(2) {
+            assert!(w[1] - w[0] <= THROTTLE_RISE_PER_S * DT + 1e-6, "{w:?}");
+        }
+        assert!(trace[24] < 0.15, "after 1 s: {}", trace[24]);
+        assert!(trace[62] < 0.3, "after 2.5 s: {}", trace[62]);
+        // It presses harder while nothing happens, but never beyond the limit.
+        assert_eq!(trace[1499], DEFAULT_THROTTLE_LIMIT);
+        assert!(trace.iter().all(|&t| t <= DEFAULT_THROTTLE_LIMIT));
+    }
+
+    #[test]
+    fn reaches_and_holds_low_targets_within_the_acceleration_limit() {
+        for target_kmh in [5.0, 10.0, 15.0] {
+            // A light and responsive truck, a middling one and a sluggish one with a pedal
+            // dead zone.
+            for (gain, dead_zone) in [(8.0, 0.1), (2.5, 0.0), (1.5, 0.1)] {
+                let case = format!("{target_kmh} km/h, gain {gain}, dead zone {dead_zone}");
+                let target = target_kmh / 3.6;
+                let mut p = straight(target_kmh);
+                let mut speed = 0.0;
+                let trace = run(&mut p, &mut speed, gain, dead_zone, 2000);
+                let top = trace.iter().map(|t| t.0).fold(0.0, f32::max);
+                assert!(top < target + 0.3, "{case}: overshoot to {top}");
+                let accel = highest_accel(&trace);
+                assert!(accel < DEFAULT_MAX_ACCEL + 0.15, "{case}: {accel} m/s²");
+                for &(v, throttle, brake) in &trace[1500..] {
+                    assert!((v - target).abs() < 0.15, "{case}: holds {v}");
+                    assert!(throttle <= DEFAULT_THROTTLE_LIMIT, "{case}: {throttle}");
+                    assert_eq!(brake, 0.0, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn measured_acceleration_above_the_limit_takes_throttle_away() {
+        let mut p = straight(30.0);
+        let mut speed = 0.0;
+        let before = run(&mut p, &mut speed, 2.5, 0.0, 100).last().unwrap().1;
+        assert!(before > 0.05, "{before}");
+        // The truck suddenly gains 2 m/s² (a slope), far above 0.5.
+        let after: Vec<f32> = (0..25)
+            .map(|_| {
+                speed += 2.0 * DT;
+                p.step(&Observation {
+                    speed_mps: speed,
+                    ..Observation::default()
+                })
+                .throttle
+            })
+            .collect();
+        assert!(after[24] < before * 0.5, "{before} -> {}", after[24]);
+    }
+
+    #[test]
+    fn the_configured_limits_apply_and_are_bounded() {
+        let mut p = straight(15.0);
+        let settings = |p: &Pilot| (p.settings().max_accel_mps2, p.settings().max_throttle);
+        let mut s = p.settings();
+        (s.max_accel_mps2, s.max_throttle) = (9.0, 1.0);
+        p.set_settings(s);
+        assert_eq!(settings(&p), (MAX_MAX_ACCEL, MAX_THROTTLE_LIMIT));
+        (s.max_accel_mps2, s.max_throttle) = (f32::NAN, f32::INFINITY);
+        p.set_settings(s);
+        assert_eq!(settings(&p), (DEFAULT_MAX_ACCEL, DEFAULT_THROTTLE_LIMIT));
+        (s.max_accel_mps2, s.max_throttle) = (0.0, 0.0);
+        p.set_settings(s);
+        assert_eq!(settings(&p), (MIN_MAX_ACCEL, MIN_THROTTLE_LIMIT));
+
+        p.observe_only = true;
+        let o = Observation::default();
+        let highest = (0..1500).map(|_| p.step(&o).throttle).fold(0.0, f32::max);
+        assert_eq!(highest, MIN_THROTTLE_LIMIT);
+
+        // A lower acceleration limit takes longer to the same speed.
+        let time_to_3_mps = |accel: f32| {
+            let mut p = straight(15.0);
+            let mut s = p.settings();
+            s.max_accel_mps2 = accel;
+            p.set_settings(s);
+            let mut speed = 0.0;
+            run(&mut p, &mut speed, 4.0, 0.0, 2000)
+                .iter()
+                .position(|t| t.0 >= 3.0)
+                .unwrap()
+        };
+        assert!(time_to_3_mps(0.25) > time_to_3_mps(1.0) + 100);
+    }
+
+    #[test]
+    fn overspeed_releases_the_throttle_and_brakes_in_proportion() {
+        let target = 15.0 / 3.6;
+        for (over, expected) in [(0.2, 0.0), (1.0, 0.28), (3.0, 0.48), (8.0, 0.6)] {
+            let mut p = straight(15.0);
+            let o = Observation {
+                speed_mps: target + over,
+                ..Observation::default()
+            };
+            let mut r = p.step(&o);
+            assert!(r.brake <= 0.8 * DT + 1e-6, "brake ramps: {}", r.brake);
+            for _ in 0..50 {
+                r = p.step(&o);
+            }
+            assert_eq!(r.throttle, 0.0, "{over}");
+            assert!((r.brake - expected).abs() < 1e-3, "{over}: {}", r.brake);
+        }
+    }
+
+    #[test]
+    fn a_requested_stop_brakes_the_truck_to_a_standstill() {
+        let mut p = straight(15.0);
+        let mut speed = 0.0;
+        run(&mut p, &mut speed, 2.5, 0.0, 600);
+        p.request_stop(Stop::Requested);
+        let trace = run(&mut p, &mut speed, 2.5, 0.0, 200);
+        assert!(trace.iter().all(|t| t.1 == 0.0), "throttle after stop");
+        assert!((trace[199].2 - 0.35).abs() < 1e-6);
+        assert_eq!(speed, 0.0);
+        assert!(p.wants_disarm());
+    }
+
+    #[test]
+    fn a_new_drive_starts_from_zero_whatever_the_last_one_did() {
+        let mut p = straight(30.0);
+        let mut speed = 0.0;
+        let last = run(&mut p, &mut speed, 2.5, 0.0, 400).last().unwrap().1;
+        assert!(last > 0.1);
+        p.reset();
+        assert_eq!(p.telemetry(), Telemetry::default());
+        let first = p.step(&Observation::default());
+        assert!(
+            first.throttle <= THROTTLE_RISE_PER_S * DT + 1e-6,
+            "{first:?}"
+        );
+        assert_eq!((first.brake, first.steering), (0.0, Some(0.0)));
+    }
+
+    #[test]
+    fn values_that_are_not_numbers_release_everything_and_disarm() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for field in 0..4 {
+                let mut p = straight(15.0);
+                let mut speed = 0.0;
+                run(&mut p, &mut speed, 2.5, 0.0, 200);
+                let mut o = Observation {
+                    speed_mps: speed,
+                    ..Observation::default()
+                };
+                *[&mut o.x, &mut o.z, &mut o.heading_deg, &mut o.speed_mps][field] = bad;
+                let r = p.step(&o);
+                assert_eq!(
+                    (r.throttle, r.brake, r.steering),
+                    (0.0, 0.0, Some(0.0)),
+                    "{bad} in field {field}"
+                );
+                assert_eq!(p.telemetry().stop, Some(Stop::InvalidTelemetry));
+                assert!(p.wants_disarm());
+                // Good values afterwards do not resume the drive.
+                assert_eq!(p.step(&Observation::default()).throttle, 0.0);
+            }
+        }
     }
 
     #[test]
