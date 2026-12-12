@@ -136,6 +136,9 @@ pub struct Observation {
     pub parking_brake: bool,
     /// Negative in reverse.
     pub gear: Option<i32>,
+    /// The player steered during this drive (see [`super::takeover`]), or in a live drive
+    /// that could no longer be detected.
+    pub manual_steering: bool,
 }
 
 /// What the controller is doing while the supervisor is Active.
@@ -174,6 +177,8 @@ pub enum Stop {
     InvalidTelemetry,
     /// Throttle did not get the truck moving: neutral, engine off, or blocked.
     NotMoving,
+    /// The player steered, or steering could no longer be detected.
+    ManualSteering,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -401,7 +406,8 @@ impl Pilot {
     /// Brings the truck to a stop. An emergency overrides every other reason; the player taking
     /// over overrides every reason but an emergency.
     pub fn request_stop(&mut self, reason: Stop) {
-        let takes_over = reason == Stop::DriverOverride && self.stop != Some(Stop::Emergency);
+        let takes_over = matches!(reason, Stop::DriverOverride | Stop::ManualSteering)
+            && self.stop != Some(Stop::Emergency);
         if reason == Stop::Emergency || takes_over || self.stop.is_none() {
             self.stop = Some(reason);
         }
@@ -411,7 +417,7 @@ impl Pilot {
     /// (Holding the brake at a standstill could make an automatic gearbox reverse.)
     pub fn wants_disarm(&self) -> bool {
         match self.stop {
-            Some(Stop::DriverOverride | Stop::InvalidTelemetry) => true,
+            Some(Stop::DriverOverride | Stop::ManualSteering | Stop::InvalidTelemetry) => true,
             Some(_) => self.telemetry.speed_mps.abs() < 0.2,
             None => false,
         }
@@ -426,6 +432,9 @@ impl Pilot {
             return self.let_go();
         }
         let speed = o.speed_mps.max(0.0);
+        if o.manual_steering {
+            self.request_stop(Stop::ManualSteering);
+        }
         if o.speed_mps < -0.5 || o.gear.is_some_and(|g| g < 0) {
             self.request_stop(Stop::Reversing);
         }
@@ -556,7 +565,12 @@ impl Pilot {
             self.integral = 0.0;
             self.setpoint = None;
         }
-        let steering = self.lateral(steering_target, speed, o.wheel_angle_deg);
+        let mut steering = self.lateral(steering_target, speed, o.wheel_angle_deg);
+        if o.manual_steering {
+            // The steering is the player's, also while an emergency stop keeps braking.
+            self.steering = 0.0;
+            steering = 0.0;
+        }
 
         self.telemetry = Telemetry {
             phase,
@@ -571,7 +585,8 @@ impl Pilot {
             length_m,
         };
         ControlRequest {
-            steering: Some(steering),
+            // Released, not centred, once the player steers.
+            steering: (!o.manual_steering).then_some(steering),
             throttle: self.throttle,
             brake: self.brake,
         }
@@ -619,7 +634,7 @@ impl Pilot {
         if self.stop == Some(Stop::Emergency) {
             brake = 1.0;
         } else if target < 0.1 {
-            brake = if self.stop == Some(Stop::DriverOverride) {
+            brake = if matches!(self.stop, Some(Stop::DriverOverride | Stop::ManualSteering)) {
                 0.0
             } else {
                 0.35
@@ -693,7 +708,12 @@ impl Pilot {
         // With steering that does not work as commanded, hands off is the safest.
         if matches!(
             self.stop,
-            Some(Stop::SteeringReversed | Stop::SteeringIneffective | Stop::DriverOverride)
+            Some(
+                Stop::SteeringReversed
+                    | Stop::SteeringIneffective
+                    | Stop::DriverOverride
+                    | Stop::ManualSteering
+            )
         ) {
             self.steering = 0.0;
         } else {
@@ -1257,6 +1277,66 @@ mod tests {
         let r = p.step(&o);
         assert_eq!(r.throttle, 0.0);
         assert_eq!(p.telemetry().stop, Some(Stop::Reversing));
+    }
+
+    #[test]
+    fn the_players_steering_releases_every_axis_and_disarms() {
+        for stop in [None, Some(Stop::Requested)] {
+            let (mut p, mut o) = under_way(150);
+            if let Some(stop) = stop {
+                p.request_stop(stop);
+                for _ in 0..25 {
+                    p.step(&o);
+                }
+                assert!(p.telemetry().brake > 0.3);
+            } else {
+                assert!(p.telemetry().throttle > 0.1);
+            }
+            o.manual_steering = true;
+            let r = p.step(&o);
+            assert_eq!(
+                (r.steering, r.throttle, r.brake),
+                (None, 0.0, 0.0),
+                "{stop:?}"
+            );
+            assert_eq!(p.telemetry().stop, Some(Stop::ManualSteering));
+            assert!(p.wants_disarm());
+        }
+    }
+
+    #[test]
+    fn steering_during_an_emergency_stop_keeps_the_brake_and_releases_the_rest() {
+        let (mut p, mut o) = under_way(100);
+        p.request_stop(Stop::Emergency);
+        p.step(&o);
+        o.manual_steering = true;
+        for _ in 0..25 {
+            let r = p.step(&o);
+            assert_eq!((r.steering, r.throttle, r.brake), (None, 0.0, 1.0));
+        }
+        assert_eq!(p.telemetry().stop, Some(Stop::Emergency));
+        assert!(!p.wants_disarm(), "still moving");
+        // And an emergency stop requested after the takeover still overrides it.
+        let (mut p, mut o) = under_way(100);
+        o.manual_steering = true;
+        p.step(&o);
+        p.request_stop(Stop::Emergency);
+        assert_eq!(p.step(&o).brake, 1.0);
+    }
+
+    #[test]
+    fn its_own_steering_through_a_corner_is_no_takeover() {
+        let mut p = pilot(15.0);
+        let mut truck = Truck::at(3.0, 0.0, 0.0);
+        let mut most = 0.0_f32;
+        for _ in 0..2500 {
+            let r = p.step(&truck.o);
+            most = most.max(r.steering.unwrap().abs());
+            truck.apply(r);
+        }
+        assert!(most > 0.15, "it did steer: {most}");
+        assert_ne!(p.telemetry().stop, Some(Stop::ManualSteering));
+        assert_ne!(p.telemetry().stop, Some(Stop::DriverOverride));
     }
 
     #[test]

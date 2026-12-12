@@ -846,6 +846,12 @@ export const en = {
   'autonomy.offsetSetting': 'Drive {value} m right of the route line',
   'autonomy.accelSetting': 'Accelerate at most {value} m/s²',
   'autonomy.throttleSetting': 'Throttle at most {value}',
+  'autonomy.takeover.check':
+    'Steering takeover check: with the game in front, tap A (left: {left}) and D (right: {right}). Live output stays locked until both are seen.',
+  'autonomy.takeover.seen': 'seen',
+  'autonomy.takeover.missing': 'not seen',
+  'autonomy.takeover.unavailable':
+    'Steering takeover detection is not running: live output is locked.',
   'autonomy.understood': 'I am ready to take over, and RoadPilot may control my truck',
   'autonomy.toLive': 'Enable live output',
   'autonomy.toDryRun': 'Back to dry run',
@@ -873,6 +879,8 @@ export const en = {
   'autonomy.stopReason.parkingBrake': 'The parking brake is on.',
   'autonomy.stopReason.reversing': 'The truck is in reverse or rolling backwards.',
   'autonomy.stopReason.invalidTelemetry': 'Invalid telemetry: control released.',
+  'autonomy.stopReason.manualSteering':
+    'You steered, or steering could no longer be detected: control released. Press Start to drive again.',
   'autonomy.stopReason.notMoving':
     'The truck did not move: check gear, engine and obstacles. Control released.',
 
@@ -971,7 +979,7 @@ export const en = {
   'control.rejection.alreadyArmed': 'already armed',
   'control.rejection.notArmed': 'not armed',
   'control.rejection.controller':
-    'driving cannot take over: check the route, parking brake, gear and telemetry signals',
+    'driving cannot take over: check the route, parking brake, gear, steering keys and telemetry',
   'control.rejection.faultNotReset': 'reset the fault first',
   'control.rejection.notInFault': 'no fault to reset',
   'control.rejection.supersededByDisarm': 'a disarm was requested at the same time',

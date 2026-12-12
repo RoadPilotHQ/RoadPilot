@@ -3,6 +3,7 @@
 //! [`crate::control`].
 
 pub mod pilot;
+pub mod takeover;
 
 use crate::control::command::ControlRequest;
 use crate::control::gate::live::OutputSwitch;
@@ -12,6 +13,8 @@ use crate::control::vehicle::VehicleState;
 use pilot::{Observation, Phase, Pilot, Stop, Telemetry};
 use serde::Serialize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::Instant;
+use takeover::SteeringMonitor;
 
 /// Target speeds that can be selected (km/h). The upper end stays below the control speed cap
 /// of the application.
@@ -70,6 +73,7 @@ fn observation(state: &VehicleState) -> Observation {
         brake_effective: state.brake_effective,
         parking_brake: state.parking_brake == Some(true),
         gear: state.gear,
+        manual_steering: false,
     }
 }
 
@@ -87,6 +91,7 @@ fn reports_driver_signals(state: &VehicleState) -> bool {
 pub struct Driving {
     pilot: Arc<Mutex<Pilot>>,
     pub output: Arc<OutputSwitch>,
+    pub steering: Arc<SteeringMonitor>,
 }
 
 impl Driving {
@@ -128,30 +133,54 @@ impl RequestSource for Source {
             self.last = IDLE;
             return IDLE;
         }
+        // Only a live drive is taken over: a dry run sends nothing and the player drives.
+        let manual = self.live
+            && (self.driving.steering.taken() || !self.driving.steering.available(Instant::now()));
         // The loop never waits: while an application command holds the controller, the
         // previous request stands for one tick.
         let mut pilot = match self.driving.pilot.try_lock() {
             Ok(pilot) => pilot,
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            // Steering and throttle are released at once even then; a brake stays for this
+            // one tick, as it may be an emergency stop.
+            Err(TryLockError::WouldBlock) if manual => {
+                return ControlRequest {
+                    brake: self.last.brake,
+                    ..IDLE
+                };
+            }
             Err(TryLockError::WouldBlock) => return self.last,
         };
         self.last = if self.live && !reports_driver_signals(state) {
             pilot.let_go()
         } else {
-            pilot.step(&observation(state))
+            pilot.step(&Observation {
+                manual_steering: manual,
+                ..observation(state)
+            })
         };
         self.done = pilot.wants_disarm();
         self.last
     }
 
     fn may_activate(&mut self, state: &VehicleState) -> bool {
-        if self.driving.output.is_live() && !reports_driver_signals(state) {
+        let steering = &self.driving.steering;
+        if self.driving.output.is_live()
+            && (!reports_driver_signals(state)
+                || !steering.ready(Instant::now())
+                || steering.held())
+        {
             return false;
         }
-        self.driving
+        let accepted = self
+            .driving
             .pilot()
             .engage_check(&observation(state))
-            .is_ok()
+            .is_ok();
+        if accepted {
+            steering.clear();
+        }
+        accepted
     }
 
     fn activated(&mut self) {
@@ -186,6 +215,7 @@ pub fn request_stop(driving: &Driving, control: &ControlStatus, emergency: bool)
 /// The controller behind the real supervisor, generator and output gate, with simulated frames.
 #[cfg(test)]
 mod tests {
+    use super::takeover::Keys;
     use super::*;
     use crate::control::gate::live::PipePort;
     use crate::control::gate::{self, GateDriver};
@@ -196,7 +226,9 @@ mod tests {
     use crate::control::vehicle::test_support::{RECEIVED_QPC, slow_frame};
     use crate::control::watchdog::{Heartbeat, SUPERVISOR_TIMEOUT, Watchdog};
     use roadpilot_telemetry_client::{ReceivedTelemetryFrame, TelemetryFrame};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    use tokio::io::AsyncReadExt;
+    use tokio::net::windows::named_pipe::{NamedPipeServer, PipeMode, ServerOptions};
 
     struct Rig {
         core: ControlCore<DryRunSink>,
@@ -206,6 +238,8 @@ mod tests {
         t0: Instant,
         ms: u64,
         seq: u64,
+        /// The keys the simulated player holds.
+        keys: Keys,
         /// Changes the frames the simulated game sends.
         alter: fn(&mut TelemetryFrame),
     }
@@ -213,6 +247,12 @@ mod tests {
     impl Rig {
         /// A truck at 3 m/s at (100, -50) heading west (a quarter turn), on a westward route.
         fn new() -> Self {
+            // Never the real pipe: a running game must not be reachable from a test.
+            Self::with_pipe(r"\\.\pipe\roadpilot-test-absent")
+        }
+
+        fn with_pipe(pipe: &'static str) -> Self {
+            assert!(pipe.starts_with(r"\\.\pipe\roadpilot-test-"));
             let driving = Driving::default();
             driving.pilot().set_settings(pilot::Settings {
                 target_mps: 4.0,
@@ -238,8 +278,7 @@ mod tests {
                 link: parts.link,
                 output: driving.output.clone(),
             });
-            // Never the real pipe: a running game must not be reachable from a test.
-            let port = PipePort::at(driving.output.clone(), r"\\.\pipe\roadpilot-test-absent");
+            let port = PipePort::at(driving.output.clone(), pipe);
             Self {
                 core,
                 gate: parts.runner.drive(port),
@@ -248,6 +287,7 @@ mod tests {
                 t0,
                 ms: 0,
                 seq: 0,
+                keys: Keys::default(),
                 alter: |_| {},
             }
         }
@@ -280,6 +320,7 @@ mod tests {
                 if self.ms.is_multiple_of(40) {
                     self.core.tick(now);
                 }
+                self.driving.steering.observe(self.keys, Instant::now());
                 self.gate.step(now);
             }
         }
@@ -309,6 +350,7 @@ mod tests {
     #[test]
     fn live_output_without_the_input_plugin_faults_at_once() {
         let mut rig = Rig::new();
+        prove(&rig.driving.steering);
         rig.driving.output.set_live(true);
         rig.run(200);
         assert!(rig.command(Command::Arm));
@@ -446,6 +488,7 @@ mod tests {
             let mut source = driving.source();
             assert!(source.may_activate(&lacking), "a dry run may");
             driving.output.set_live(true);
+            prove(&driving.steering);
             assert!(!source.may_activate(&lacking));
             assert!(source.may_activate(&standing_state()));
             // Lost during a live drive: everything is released.
@@ -468,6 +511,224 @@ mod tests {
         driving.output.set_live(true);
         assert_eq!(source.next_request(&standing_state()), IDLE);
         assert!(source.wants_disarm());
+    }
+
+    /// The player has tapped both steering keys in the game, and let go.
+    fn prove(steering: &SteeringMonitor) {
+        for (left, right) in [(true, false), (false, true), (false, false)] {
+            let keys = Keys {
+                left,
+                right,
+                game_focused: true,
+            };
+            steering.observe(keys, Instant::now());
+        }
+    }
+
+    const LEFT: Keys = Keys {
+        left: true,
+        right: false,
+        game_focused: true,
+    };
+    const RIGHT: Keys = Keys {
+        left: false,
+        right: true,
+        game_focused: true,
+    };
+
+    /// What one message on the pipe commands (input protocol version 1 or 2).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Wire {
+        enabled: bool,
+        steering_enabled: bool,
+        throttle: f32,
+        brake: f32,
+        steering: f32,
+    }
+
+    fn wire(m: &[u8]) -> Wire {
+        let f = |at: usize| {
+            m.get(at..at + 4)
+                .map_or(0.0, |b| f32::from_le_bytes(b.try_into().unwrap()))
+        };
+        Wire {
+            enabled: m[6] == 1,
+            steering_enabled: m[7] & 1 == 1,
+            throttle: f(8),
+            brake: f(12),
+            steering: f(16),
+        }
+    }
+
+    /// A test pipe in the plugin's place, so that the bytes of a live drive can be read. The
+    /// monitor has been proven and control is Active.
+    fn live_on_test_pipe(name: &'static str) -> (NamedPipeServer, Rig) {
+        let server = ServerOptions::new()
+            .pipe_mode(PipeMode::Message)
+            .access_outbound(false)
+            .in_buffer_size(1 << 20)
+            .create(name)
+            .unwrap();
+        let mut rig = Rig::with_pipe(name);
+        // Off the route line, so that the controller has something to steer.
+        rig.driving.pilot().set_settings(pilot::Settings {
+            target_mps: 4.0,
+            lane_offset_m: 2.5,
+            ..pilot::Settings::default()
+        });
+        prove(&rig.driving.steering);
+        rig.driving.output.set_live(true);
+        rig.run(200);
+        assert!(rig.command(Command::Arm));
+        assert!(rig.command(Command::Activate));
+        rig.run(1_500);
+        assert_eq!(rig.core.state(), State::Active);
+        (server, rig)
+    }
+
+    /// Every message written so far, as the plugin would read them.
+    async fn received(server: &mut NamedPipeServer, rig: &Rig) -> Vec<Wire> {
+        server.connect().await.unwrap();
+        let mut messages = Vec::new();
+        let mut buffer = [0_u8; 64];
+        for _ in 0..rig.driving.output.written() {
+            let n = server.read(&mut buffer).await.unwrap();
+            messages.push(wire(&buffer[..n]));
+        }
+        messages
+    }
+
+    /// Everything released by the last message, control disarmed, and it stays so.
+    async fn assert_taken_over(server: &mut NamedPipeServer, rig: &mut Rig) -> Vec<Wire> {
+        assert_eq!(rig.core.state(), State::Disabled);
+        assert_eq!(
+            rig.driving.pilot().telemetry().stop,
+            Some(Stop::ManualSteering)
+        );
+        let written = rig.driving.output.written();
+        // The keys are let go and much time passes: nothing resumes, nothing more is sent.
+        rig.keys = Keys::default();
+        rig.run(2_000);
+        assert_eq!(rig.core.state(), State::Disabled);
+        assert_eq!(rig.driving.output.written(), written);
+        let messages = received(server, rig).await;
+        let last = messages.last().unwrap();
+        assert!(!last.enabled, "{last:?}");
+        assert_eq!((last.throttle, last.brake, last.steering), (0.0, 0.0, 0.0));
+        messages
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn steering_left_or_right_releases_every_axis_during_acceleration() {
+        for (name, keys) in [
+            (r"\\.\pipe\roadpilot-test-takeover-left", LEFT),
+            (r"\\.\pipe\roadpilot-test-takeover-right", RIGHT),
+        ] {
+            let (mut server, mut rig) = live_on_test_pipe(name);
+            assert!(throttle(&rig) > 0.05);
+            rig.keys = keys;
+            // Within one control tick.
+            rig.run(48);
+            let messages = assert_taken_over(&mut server, &mut rig).await;
+            // Until then the controller's own steering ran and was not taken for the player's.
+            assert!(
+                messages
+                    .iter()
+                    .any(|m| m.enabled && m.steering_enabled && m.steering.abs() > 0.1),
+                "{messages:?}"
+            );
+            assert!(messages.iter().any(|m| m.throttle > 0.05));
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_tap_between_two_control_ticks_takes_over() {
+        let (mut server, mut rig) = live_on_test_pipe(r"\\.\pipe\roadpilot-test-takeover-tap");
+        rig.keys = LEFT;
+        rig.run(4);
+        rig.keys = Keys::default();
+        rig.run(60);
+        assert_taken_over(&mut server, &mut rig).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn steering_during_braking_releases_the_brake_too() {
+        let (mut server, mut rig) = live_on_test_pipe(r"\\.\pipe\roadpilot-test-takeover-brake");
+        request_stop(&rig.driving, &rig.core.status(rig.now()), false);
+        rig.run(600);
+        assert!(rig.driving.pilot().telemetry().brake > 0.3);
+        rig.keys = RIGHT;
+        rig.run(48);
+        let messages = assert_taken_over(&mut server, &mut rig).await;
+        assert!(messages.iter().any(|m| m.brake > 0.3));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_emergency_stop_keeps_braking_while_the_player_steers() {
+        let (mut server, mut rig) = live_on_test_pipe(r"\\.\pipe\roadpilot-test-takeover-sos");
+        request_stop(&rig.driving, &rig.core.status(rig.now()), true);
+        rig.run(80);
+        rig.keys = LEFT;
+        rig.run(400);
+        assert_eq!(rig.core.state(), State::Active);
+        let t = rig.driving.pilot().telemetry();
+        assert_eq!(
+            (t.stop, t.throttle, t.brake),
+            (Some(Stop::Emergency), 0.0, 1.0)
+        );
+        let last = *received(&mut server, &rig).await.last().unwrap();
+        assert!(last.enabled && !last.steering_enabled, "{last:?}");
+        assert_eq!((last.throttle, last.brake, last.steering), (0.0, 1.0, 0.0));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn sustained_steering_needs_a_new_start_after_it_ends() {
+        let (_server, mut rig) = live_on_test_pipe(r"\\.\pipe\roadpilot-test-takeover-held");
+        rig.keys = LEFT;
+        rig.run(1_000);
+        assert_eq!(rig.core.state(), State::Disabled);
+        // While the key is down a new drive is refused.
+        assert!(rig.command(Command::Arm));
+        assert!(!rig.command(Command::Activate));
+        assert_eq!(rig.core.state(), State::Armed);
+        assert!(rig.command(Command::Disarm));
+        rig.keys = Keys::default();
+        rig.run(1_000);
+        assert_eq!(rig.core.state(), State::Disabled, "no automatic resume");
+        // Only the player's own arm and activation start again.
+        assert!(rig.command(Command::Arm));
+        assert!(rig.command(Command::Activate));
+        rig.run(200);
+        assert_eq!(rig.core.state(), State::Active);
+    }
+
+    #[test]
+    fn live_driving_needs_a_proven_and_running_detection() {
+        let driving = on_a_route();
+        let mut source = driving.source();
+        driving.output.set_live(true);
+        assert!(!source.may_activate(&standing_state()), "never proven");
+        prove(&driving.steering);
+        assert!(source.may_activate(&standing_state()));
+        source.activated();
+        assert!(source.next_request(&standing_state()).steering.is_some());
+        // The detection stops: released like a takeover.
+        std::thread::sleep(takeover::SILENCE_LIMIT + Duration::from_millis(100));
+        let r = source.next_request(&standing_state());
+        assert_eq!((r.steering, r.throttle, r.brake), (None, 0.0, 0.0));
+        assert!(source.wants_disarm());
+    }
+
+    #[test]
+    fn a_dry_run_is_not_ended_by_the_players_steering() {
+        let driving = on_a_route();
+        let mut source = driving.source();
+        assert!(source.may_activate(&standing_state()));
+        source.activated();
+        driving.steering.observe(LEFT, Instant::now());
+        assert!(source.next_request(&standing_state()).steering.is_some());
+        assert!(!source.wants_disarm());
+        assert_eq!(driving.output.written(), 0);
     }
 
     #[test]

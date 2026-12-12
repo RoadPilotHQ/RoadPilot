@@ -13,7 +13,7 @@ Single player only. Multiplayer mods generally forbid autopilots.
 | Follow the planned route, a chosen distance right of its centre line | See lanes: the route is the road's estimated centre |
 | Slow for curves and for the end of the route, stop there             | Know speed limits, signs or traffic lights          |
 | Stop when it leaves the route or the steering does not react         | See other vehicles or obstacles                     |
-| Release when you brake or accelerate, or on telemetry faults         | Detect that you are steering                        |
+| Release when you brake, accelerate or steer by keyboard              | Detect steering on a wheel, gamepad or mouse        |
 |                                                                      | Shift gears, indicate, or handle trailers           |
 
 ## Architecture
@@ -81,17 +81,43 @@ The takeover, standstill and signal checks compare the truck with what was sent,
 ## Taking over
 
 - **Brake with the keyboard.** RoadPilot's bound axes replace your wheel's and pedals' axes, so assume a physical wheel or pedal does nothing while they are bound, also after RoadPilot has released. The keyboard is expected to work in addition to the bound axes; verify that first (checklist below).
-- **Your steering is not detected.** Steering against RoadPilot does not end the drive; brake to take over.
+- **Steer with A or D (or the left and right arrow keys)** to take over: see below.
 - _Emergency stop_ and _Release controls now_ are buttons in the RoadPilot window; there is no global hotkey. Keep the window reachable (second monitor) and check that the game does not pause when you click it, because a pause releases control without braking.
 - After any release the truck is **not held**: an automatic gearbox may creep. Apply the parking brake.
+
+## Steering takeover
+
+**Why not from telemetry.** `input.steering` is the game's mix of all devices (in the tested profile: keyboard A/D minus RoadPilot's axis), and the SDK has no channel per device. `effective.steering` is interpolated by the game. Neither is the wheel angle, and neither is used for this.
+
+**What is used.** RoadPilot reads the physical keyboard from Windows every 10 ms. The input plugin's device exists only inside the game, so RoadPilot's own commands never appear there: no comparison and no threshold is involved.
+
+| Situation                            | Result                                                                |
+| ------------------------------------ | --------------------------------------------------------------------- |
+| Any steering key, however briefly    | Steering, throttle and brake released, control disarmed               |
+| The same during an emergency stop    | Steering and throttle released; **braking continues** to a standstill |
+| Key still down                       | A new drive is refused                                                |
+| Key let go                           | Nothing resumes: press _Start driving_ again                          |
+| Detection silent for over 200 ms     | Handled like a takeover                                               |
+| Before A and D were seen in the game | Live output cannot be selected                                        |
+| Dry run                              | Keys do not end it; the panel still shows what was detected           |
+
+The reaction takes about one control tick (up to roughly 0.1 s); not measured in a game.
+
+**Limits. Do not drive live if one of these applies:**
+
+- A wheel, gamepad or mouse steering is bound in the game **besides** RoadPilot: it is not detected. RoadPilot does not check the game's bindings.
+- Steering is bound to other keys than A, D or the arrows.
+
+A key typed into another window also releases control. Detecting a physical wheel or gamepad would mean reading that device from Windows (DirectInput or XInput) and needs the hardware to test it.
 
 ## Before a live drive
 
 1. Keyboard brake and steering work with the RoadPilot axes bound.
-2. Pedals read 0 at rest in the game (see Setup).
-3. Engine on, automatic gearbox in Drive, parking brake off.
-4. Empty, flat, straight road; no trailer for the first attempt; you watch the road, ready on the keyboard.
-5. A dry run on the same road first.
+2. The steering takeover check in the panel shows both sides as seen, and no other steering device is bound in the game.
+3. Pedals read 0 at rest in the game (see Setup).
+4. Engine on, automatic gearbox in Drive, parking brake off.
+5. Empty, flat, straight road; no trailer for the first attempt; you watch the road, ready on the keyboard.
+6. A dry run on the same road first.
 
 Live output is off at every start of the application and can only be selected while disabled. Driving starts only with _Start driving_.
 
@@ -143,6 +169,6 @@ Before level 3, do a dry run on the same road: the panel then shows what would b
 - The controller's truck values (wheelbase 4 m, 36° wheel angle at full input) are assumptions, not the calibrated vehicle profile.
 - No lane data in the running application, so the lane offset must be chosen by hand and is wrong on roads of other widths. Sharp junction turns will likely leave the lane.
 - The route has no elevation; hills are not anticipated.
-- Reaction to the player's steering is not implemented: how the game maps a command to its effective steering has not been measured.
+- Only keyboard steering is detected (see Steering takeover).
 - The accelerator detection is tested in simulation only; if the game reports more effective throttle than was sent (a pedal curve, a gear change), the drive ends although you did nothing.
 - The throttle gains and limits are not tuned against a real truck.

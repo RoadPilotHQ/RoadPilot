@@ -28,6 +28,7 @@ export type StopCode =
   | 'reversing'
   | 'invalidTelemetry'
   | 'notMoving'
+  | 'manualSteering'
 
 export type PipeCode = 'idle' | 'connected' | 'unavailable' | 'failed'
 
@@ -49,6 +50,12 @@ export interface DrivingStatus {
   laneOffsetM: number
   maxAccelMps2: number
   maxThrottle: number
+  /** Steering takeover detection: live output needs both sides seen with the game in front. */
+  takeover: {
+    available: boolean
+    leftSeen: boolean
+    rightSeen: boolean
+  }
   telemetry: {
     stop: StopCode | null
     targetMps: number

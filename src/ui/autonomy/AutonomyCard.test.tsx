@@ -16,6 +16,7 @@ const status: DrivingStatus = {
   laneOffsetM: 2.5,
   maxAccelMps2: 0.5,
   maxThrottle: 0.4,
+  takeover: { available: true, leftSeen: true, rightSeen: true },
   telemetry: {
     stop: null,
     targetMps: 0,
@@ -29,9 +30,9 @@ const status: DrivingStatus = {
   },
 }
 
-async function open() {
+async function open(takeover = status.takeover) {
   const driving: DrivingBridge = {
-    status: vi.fn(async () => status),
+    status: vi.fn(async () => ({ ...status, takeover })),
     configure: vi.fn(async () => {}),
     setRoute: vi.fn(async () => {}),
     setLive: vi.fn(async () => {}),
@@ -100,4 +101,24 @@ it('shows the acceleration and throttle limits and sends a change with the other
     maxAccelMps2: 0.5,
     maxThrottle: 0.3,
   })
+})
+
+it('keeps live output locked until both steering keys were detected in the game', async () => {
+  const { click, card } = await open({ available: true, leftSeen: true, rightSeen: false })
+  await click(card().getByRole('checkbox'))
+  expect(card().getByRole('button', { name: 'Enable live output' })).toHaveProperty(
+    'disabled',
+    true,
+  )
+  expect(card().getByTestId('takeover-check').textContent).toContain('D (right: not seen)')
+})
+
+it('says when steering takeover detection is not running', async () => {
+  const { click, card } = await open({ available: false, leftSeen: true, rightSeen: true })
+  await click(card().getByRole('checkbox'))
+  expect(card().getByRole('button', { name: 'Enable live output' })).toHaveProperty(
+    'disabled',
+    true,
+  )
+  expect(card().getByTestId('takeover-check').textContent).toContain('not running')
 })

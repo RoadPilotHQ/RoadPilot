@@ -44,6 +44,11 @@ export function AutonomyCard() {
   const engaged = controlState === 'armed' || controlState === 'active'
   const safety = control.status?.lastSafetyEvent
 
+  const takeover = status?.takeover
+  const takeoverReady = !!(takeover?.available && takeover.leftSeen && takeover.rightSeen)
+  const seen = (value: boolean | undefined) =>
+    f.t(value ? 'autonomy.takeover.seen' : 'autonomy.takeover.missing')
+
   const settings = {
     targetKmh: status?.targetKmh ?? 15,
     laneOffsetM: status?.laneOffsetM ?? 2.5,
@@ -218,6 +223,15 @@ export function AutonomyCard() {
         />
       </label>
 
+      <p className="note" data-testid="takeover-check">
+        {takeover && !takeover.available
+          ? f.t('autonomy.takeover.unavailable')
+          : f.t('autonomy.takeover.check', {
+              left: seen(takeover?.leftSeen),
+              right: seen(takeover?.rightSeen),
+            })}
+      </p>
+
       <label className="validation-confirm">
         <input
           type="checkbox"
@@ -230,7 +244,12 @@ export function AutonomyCard() {
       <button
         type="button"
         className="control-button"
-        disabled={!status || engaged || controlState === 'fault' || (!status.live && !understood)}
+        disabled={
+          !status ||
+          engaged ||
+          controlState === 'fault' ||
+          (!status.live && (!understood || !takeoverReady))
+        }
         onClick={() => {
           setLive(!status?.live)
           setUnderstood(false)

@@ -104,6 +104,9 @@ pub fn run() {
             // The dry-run control runtime. If it cannot start, the application still runs and
             // reports control as unavailable; nothing is ever encoded in that case.
             let driving = Driving::default();
+            if let Err(error) = driving.steering.clone().spawn() {
+                eprintln!("RoadPilot: steering takeover detection not started: {error}");
+            }
             let control = ControlSlot::with_output(driving.output.clone());
             let emitter = app.handle().clone();
             if let Err(error) = control.start_observed(

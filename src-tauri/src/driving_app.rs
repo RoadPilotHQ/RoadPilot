@@ -11,9 +11,19 @@ use crate::driving::{
     request_stop,
 };
 use serde::Serialize;
+use std::time::Instant;
 
 /// Longest route accepted, in points.
 const MAX_ROUTE_POINTS: usize = 200_000;
+
+/// The steering takeover detection, as far as the player has proven it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TakeoverStatus {
+    available: bool,
+    left_seen: bool,
+    right_seen: bool,
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +37,7 @@ pub struct DrivingStatus {
     lane_offset_m: f32,
     max_accel_mps2: f32,
     max_throttle: f32,
+    takeover: TakeoverStatus,
     telemetry: Telemetry,
 }
 
@@ -51,6 +62,14 @@ fn status_of(driving: &Driving, slot: &ControlSlot) -> DrivingStatus {
         lane_offset_m: settings.lane_offset_m,
         max_accel_mps2: settings.max_accel_mps2,
         max_throttle: settings.max_throttle,
+        takeover: {
+            let (left_seen, right_seen) = driving.steering.seen();
+            TakeoverStatus {
+                available: driving.steering.available(Instant::now()),
+                left_seen,
+                right_seen,
+            }
+        },
         telemetry,
     }
 }
@@ -111,6 +130,11 @@ pub fn driving_set_live(
 ) -> Result<(), String> {
     if live && slot.status().state != StateCode::Disabled {
         return Err("output can only be changed while driving is disabled".into());
+    }
+    if live && !driving.steering.ready(Instant::now()) {
+        return Err(
+            "live output is locked until A and D have been detected with the game in front".into(),
+        );
     }
     driving.output.set_live(live);
     Ok(())
