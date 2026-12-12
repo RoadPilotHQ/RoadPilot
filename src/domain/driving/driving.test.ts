@@ -9,13 +9,8 @@ import {
 import { LONGITUDINAL_INITIAL, stepLongitudinal, type LongitudinalParams } from './longitudinal'
 import { angleDiff, curveSpeedLimit, trackOf } from './routeGeometry'
 import { simulate } from './simulation'
-import {
-  SOLO_TRUCK_DEFAULTS,
-  stepVehicle,
-  withMeasured,
-  maxSteerAtSpeed,
-  type SimState,
-} from './vehicleModel'
+import { maxSteerAtSpeed, simState, stepVehicle, type SimState } from './vehicleModel'
+import { SOLO_TRUCK_DEFAULTS } from './vehicleProfile'
 
 function routeOf(points: [number, number][]): Route {
   return parseRouteReply({
@@ -49,15 +44,7 @@ function corner(radius = 40) {
   for (let y = 10; y <= 600; y += 10) pts.push([300 + radius, y0 - y])
   return routeOf(pts)
 }
-const start = (over: Partial<SimState> = {}): SimState => ({
-  x: 0,
-  z: 0,
-  headingDeg: EAST,
-  speedMps: 0,
-  wheelAngleRad: 0,
-  accelMs2: 0,
-  ...over,
-})
+const start = (over: Partial<SimState> = {}): SimState => simState({ headingDeg: EAST, ...over })
 
 describe('vehicle model', () => {
   it('turns left for a positive steering demand (heading increases)', () => {
@@ -77,15 +64,6 @@ describe('vehicle model', () => {
     expect(maxSteerAtSpeed(SOLO_TRUCK_DEFAULTS, 25)).toBeLessThan(
       maxSteerAtSpeed(SOLO_TRUCK_DEFAULTS, 5),
     )
-  })
-
-  it('takes a plausible telemetry wheelbase only', () => {
-    expect(withMeasured(SOLO_TRUCK_DEFAULTS, { wheelbaseM: 3.9 }).wheelbaseM).toBe(3.9)
-    expect(withMeasured(SOLO_TRUCK_DEFAULTS, { wheelbaseM: 3.9 }).source.wheelbase).toBe(
-      'telemetry',
-    )
-    expect(withMeasured(SOLO_TRUCK_DEFAULTS, { wheelbaseM: 40 })).toBe(SOLO_TRUCK_DEFAULTS)
-    expect(withMeasured(SOLO_TRUCK_DEFAULTS, { wheelbaseM: null })).toBe(SOLO_TRUCK_DEFAULTS)
   })
 })
 

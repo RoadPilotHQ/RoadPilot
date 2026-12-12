@@ -331,6 +331,7 @@ export const en = {
   'ctl.warning.alignmentRegional': 'Map alignment checked on ATS in one region only.',
   'ctl.warning.offRoute': 'Too far from the route.',
   'ctl.warning.wrongDirection': 'Pointing away from the route.',
+  'ctl.warning.gradientUnknown': 'Road gradient unknown: a level road is assumed.',
   'ctl.warning.defaultVehicleParameters':
     'Vehicle parameters (wheelbase, wheel angle, limits) are defaults, not measured.',
   'ctl.note':

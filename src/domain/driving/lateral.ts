@@ -18,7 +18,14 @@
  */
 import type { Route } from '../navigation'
 import { angleDiff, pointAt, trackOf } from './routeGeometry'
-import { clamp, forwardOf, maxSteerAtSpeed, type Pose, type VehicleConfig } from './vehicleModel'
+import {
+  clamp,
+  forwardOf,
+  maxSteerAtSpeed,
+  steeringInputFor,
+  type Pose,
+  type VehicleConfig,
+} from './vehicleModel'
 
 /** `verified` only exists in simulation, where map and vehicle share one coordinate system. */
 export type MapAlignment = 'verified' | 'checkedAts' | 'unverified'
@@ -177,7 +184,7 @@ export function stepLateral(
   const delta = Math.atan2(2 * config.wheelbaseM * Math.sin(alpha), Math.max(distance, 1))
   const limit = maxSteerAtSpeed(config, speed)
   const limited = clamp(delta, -limit, limit)
-  const wanted = limited / ((config.maxWheelAngleDeg * Math.PI) / 180)
+  const wanted = steeringInputFor(config, limited, speed)
 
   // Smooth, then limit the rate.
   const smooth = state.steering + (wanted - state.steering) * (1 - Math.exp(-dt / p.smoothingTauS))

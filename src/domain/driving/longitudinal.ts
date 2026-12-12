@@ -4,7 +4,8 @@
  * **Why this design.** The plant (a truck with an automatic gearbox and a first-order response)
  * is slow and well behaved, and the output has to be smooth. So: a ramped target (the vehicle is
  * never asked for a speed step), a PI law on the speed error with a feed-forward of the ramp's
- * own acceleration, an acceleration demand limited in size and in jerk, and a mode with
+ * own acceleration and of the resistance (rolling, air, gradient), pedals scaled by what the
+ * truck can do at this speed, an acceleration demand limited in size and in jerk, and a mode with
  * hysteresis (accelerate / coast / brake) so that throttle and brake never fight and the demand
  * does not chatter around zero. A PID's derivative term only amplifies speed noise here, and a
  * model-predictive controller would need parameters that are not measured.
@@ -14,7 +15,7 @@
  *
  * Invalid, missing or stale speed gives the neutral state: zero demand, integrator cleared.
  */
-import { clamp } from './vehicleModel'
+import { clamp, type Capability } from './vehicleModel'
 
 export interface LongitudinalParams {
   maxAccelMs2: number
@@ -26,6 +27,8 @@ export interface LongitudinalParams {
   integralLimitMs2: number
   /** Largest change of the demand (m/s³). */
   jerkLimitMs3: number
+  /** The same while braking harder, where a slow response costs distance (m/s³). */
+  brakeJerkLimitMs3: number
   /** How fast the target speed may rise / fall (m/s²). */
   targetRiseMs2: number
   targetFallMs2: number
@@ -43,10 +46,11 @@ export const LONGITUDINAL_DEFAULTS: Omit<LongitudinalParams, 'maxAccelMs2' | 'ma
   ki: 0.08,
   integralLimitMs2: 0.6,
   jerkLimitMs3: 1.5,
+  brakeJerkLimitMs3: 2.5,
   targetRiseMs2: 0.8,
   targetFallMs2: 2.0,
-  coastEnterMs2: 0.15,
-  coastExitMs2: 0.05,
+  coastEnterMs2: 0.08,
+  coastExitMs2: 0.03,
   holdBrake: 0.3,
   maxAgeMs: 150,
 }
@@ -65,6 +69,11 @@ export interface LongitudinalInput {
   ageMs: number | null
   /** Seconds since the previous step. */
   dt: number
+  /**
+   * What the truck can do at this speed. Without it the comfort limits stand for full pedals and
+   * there is no resistance to overcome.
+   */
+  capability?: Capability
 }
 
 export interface LongitudinalOutput {
@@ -144,17 +153,27 @@ export function stepLongitudinal(
   const rampAccel = clamp((ramped - from) / dt, -p.targetFallMs2, p.targetRiseMs2)
   const error = ramped - v
 
-  // Integral with anti-windup: it stops growing in the direction the demand is saturated.
+  const cap = input.capability ?? {
+    driveMs2: p.maxAccelMs2,
+    brakeMs2: p.maxDecelMs2,
+    resistanceMs2: 0,
+  }
+
+  // Integral with anti-windup: it stops growing in the direction the demand or a pedal is
+  // saturated.
   const raw = rampAccel + p.kp * error + state.integral
-  const saturatedHigh = raw >= p.maxAccelMs2 && error > 0
-  const saturatedLow = raw <= -p.maxDecelMs2 && error < 0
+  const saturatedHigh =
+    error > 0 && (raw >= p.maxAccelMs2 || raw + cap.resistanceMs2 >= cap.driveMs2)
+  const saturatedLow =
+    error < 0 && (raw <= -p.maxDecelMs2 || raw + cap.resistanceMs2 <= -cap.brakeMs2)
   const integral =
     saturatedHigh || saturatedLow
       ? state.integral
       : clamp(state.integral + p.ki * error * dt, -p.integralLimitMs2, p.integralLimitMs2)
   const wanted = clamp(rampAccel + p.kp * error + integral, -p.maxDecelMs2, p.maxAccelMs2)
-  const step = p.jerkLimitMs3 * dt
-  const demand = clamp(wanted, state.demand - step, state.demand + step)
+  const rise = p.jerkLimitMs3 * dt
+  const fall = (wanted < 0 ? p.brakeJerkLimitMs3 : p.jerkLimitMs3) * dt
+  const demand = clamp(wanted, state.demand - fall, state.demand + rise)
 
   // Stopped, and asked to stay stopped.
   if (target < 0.1 && v < 0.3) {
@@ -172,19 +191,22 @@ export function stepLongitudinal(
     return [{ ramped, integral: 0, demand: 0, mode: 'hold' }, out]
   }
 
-  // Mode with hysteresis, so that the demand does not chatter between throttle and brake.
+  // What the pedals have to supply: the demand plus what the road takes away.
+  const pedal = demand + cap.resistanceMs2
+
+  // Mode with hysteresis, so that the pedals do not chatter between throttle and brake.
   let mode: LongitudinalMode =
     state.mode === 'neutral' || state.mode === 'hold' ? 'coast' : state.mode
   if (mode === 'coast') {
-    if (demand > p.coastEnterMs2) mode = 'accelerate'
-    else if (demand < -p.coastEnterMs2) mode = 'brake'
-  } else if (mode === 'accelerate' && demand < p.coastExitMs2) {
-    mode = demand < -p.coastEnterMs2 ? 'brake' : 'coast'
-  } else if (mode === 'brake' && demand > -p.coastExitMs2) {
-    mode = demand > p.coastEnterMs2 ? 'accelerate' : 'coast'
+    if (pedal > p.coastEnterMs2) mode = 'accelerate'
+    else if (pedal < -p.coastEnterMs2) mode = 'brake'
+  } else if (mode === 'accelerate' && pedal < p.coastExitMs2) {
+    mode = pedal < -p.coastEnterMs2 ? 'brake' : 'coast'
+  } else if (mode === 'brake' && pedal > -p.coastExitMs2) {
+    mode = pedal > p.coastEnterMs2 ? 'accelerate' : 'coast'
   }
-  const throttle = mode === 'accelerate' ? clamp(demand / p.maxAccelMs2, 0, 1) : 0
-  const brake = mode === 'brake' ? clamp(-demand / p.maxDecelMs2, 0, 1) : 0
+  const throttle = mode === 'accelerate' ? clamp(pedal / cap.driveMs2, 0, 1) : 0
+  const brake = mode === 'brake' ? clamp(-pedal / cap.brakeMs2, 0, 1) : 0
   return [
     { ramped, integral, demand, mode },
     {

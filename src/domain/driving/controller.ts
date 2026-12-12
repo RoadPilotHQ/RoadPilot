@@ -28,13 +28,8 @@ import {
   type LongitudinalState,
 } from './longitudinal'
 import { curveSpeedLimit, trackOf } from './routeGeometry'
-import {
-  maxSteerAtSpeed,
-  SOLO_TRUCK_DEFAULTS,
-  speedForSteer,
-  type Pose,
-  type VehicleConfig,
-} from './vehicleModel'
+import { capability, GRAVITY_MS2, maxSteerAtSpeed, speedForSteer, type Pose } from './vehicleModel'
+import { SOLO_TRUCK_DEFAULTS, usesDefaults, type VehicleConfig } from './vehicleProfile'
 
 /** Slowest speed the tracking limit asks for; the vehicle is not stopped by it. */
 const MIN_TRACKING_SPEED_MPS = 3
@@ -45,6 +40,8 @@ export interface VehicleState {
   speedMps: number | null
   /** Age of the telemetry frame (ms); `null` when unknown. */
   ageMs: number | null
+  /** Truck pitch (degrees, positive = nose up), used as the road gradient. */
+  pitchDeg?: number | null
 }
 
 export interface ControlRequest {
@@ -71,6 +68,7 @@ export type ControlWarning =
   | 'offRoute'
   | 'wrongDirection'
   | 'defaultVehicleParameters'
+  | 'gradientUnknown'
 
 export interface ControlOutput {
   /** `neutral`: no usable data, all demands zero. `calculating`: demands are valid. */
@@ -83,6 +81,8 @@ export interface ControlOutput {
   warnings: ControlWarning[]
   /** This is a calculation only; no command exists. Always true in this phase. */
   offlineOnly: true
+  /** Road gradient used (percent, positive = uphill); `null` when unknown (assumed level). */
+  gradePercent: number | null
 }
 
 export interface ControllerState {
@@ -131,6 +131,9 @@ const LAT_WARNING: Partial<Record<NonNullable<LateralOutput['reason']>, ControlW
 /** Share of the deceleration limit that speed planning counts on, leaving room for the response. */
 const PLANNED_DECEL_SHARE = 0.5
 
+/** Steepest pitch taken as a road gradient (degrees); beyond it the value is not believed. */
+const MAX_PITCH_DEG = 15
+
 /** One control step. */
 export function stepController(
   state: ControllerState,
@@ -139,6 +142,14 @@ export function stepController(
 ): [ControllerState, ControlOutput] {
   const { vehicle, route } = req
   const warnings: ControlWarning[] = []
+  const pitch = vehicle.pitchDeg
+  const grade =
+    typeof pitch === 'number' && Number.isFinite(pitch) && Math.abs(pitch) <= MAX_PITCH_DEG
+      ? (pitch * Math.PI) / 180
+      : null
+  // Downhill takes away from what the brakes can do; uphill is not counted on ahead.
+  const downhillMs2 = grade === null ? 0 : Math.max(0, -GRAVITY_MS2 * Math.sin(grade))
+  const plannedDecel = Math.max(0.3, cfg.vehicle.maxDecelMs2 - downhillMs2)
 
   // The target speed: the smallest of what is wanted, allowed and possible ahead.
   let target = req.desiredSpeedMps
@@ -160,18 +171,24 @@ export function stepController(
         route,
         track.along,
         cfg.vehicle.maxLateralAccelMs2,
-        cfg.vehicle.maxDecelMs2 * PLANNED_DECEL_SHARE,
+        plannedDecel * PLANNED_DECEL_SHARE,
       ),
       'curve',
     )
     // Stop at the end of the route: the speed from which the vehicle can still brake to zero.
     const remaining = Math.max(0, route.lengthM - track.along)
-    limit(Math.sqrt(2 * cfg.vehicle.maxDecelMs2 * 0.6 * remaining), 'destination')
+    limit(Math.sqrt(2 * plannedDecel * 0.6 * remaining), 'destination')
   }
 
   const [longState, longitudinal] = stepLongitudinal(
     state.longitudinal,
-    { targetMps: target, speedMps: vehicle.speedMps, ageMs: vehicle.ageMs, dt: req.dt },
+    {
+      targetMps: target,
+      speedMps: vehicle.speedMps,
+      ageMs: vehicle.ageMs,
+      dt: req.dt,
+      capability: capability(cfg.vehicle, vehicle.speedMps ?? 0, grade ?? 0),
+    },
     cfg.longitudinal,
   )
   const latInput: LateralInput = {
@@ -201,13 +218,8 @@ export function stepController(
   const w = lateral.reason ? LAT_WARNING[lateral.reason] : undefined
   if (w && !warnings.includes(w)) warnings.push(w)
   if (lateral.status === 'degraded') warnings.push('alignmentRegional')
-  if (
-    cfg.vehicle.source.wheelbase === 'default' ||
-    cfg.vehicle.source.wheelAngle === 'default' ||
-    cfg.vehicle.source.limits === 'default'
-  ) {
-    warnings.push('defaultVehicleParameters')
-  }
+  if (usesDefaults(cfg.vehicle)) warnings.push('defaultVehicleParameters')
+  if (grade === null && longitudinal.mode !== 'neutral') warnings.push('gradientUnknown')
 
   return [
     { longitudinal: longState, lateral: latState, trackingLimitMps },
@@ -219,6 +231,7 @@ export function stepController(
       lateral,
       warnings,
       offlineOnly: true,
+      gradePercent: grade === null ? null : Math.tan(grade) * 100,
     },
   ]
 }
