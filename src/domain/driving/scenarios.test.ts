@@ -51,7 +51,8 @@ describe('different configurations and initial conditions', () => {
     },
   )
 
-  it('stays stable with other trucks and limits', () => {
+  // Thirty simulation runs: slower than the default limit when the whole suite is running.
+  it('stays stable with other trucks and limits', { timeout: 30_000 }, () => {
     const variants: Record<string, number>[] = [
       { massKg: 18000, wheelbaseM: 6 },
       { wheelbaseM: 3.4, maxWheelAngleDeg: 40 },

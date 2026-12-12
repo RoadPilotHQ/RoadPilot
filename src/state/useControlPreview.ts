@@ -6,9 +6,11 @@ import {
   type ControlOutput,
   type ControllerConfig,
 } from '@/domain/driving/controller'
+import type { VehicleConfig } from '@/domain/driving/vehicleProfile'
 import { link } from '@/domain/vehicle'
 import { useDashboard } from './DashboardProvider'
 import { useNavigation } from './NavigationProvider'
+import { useVehicleProfile } from './VehicleProvider'
 
 /** How often the preview is calculated (ms). */
 const PERIOD_MS = 200
@@ -18,14 +20,14 @@ const PERIOD_MS = 200
  * than the 150 ms of the control pipeline. This is a display of a calculation, not a controller
  * that acts on anything.
  */
-const PREVIEW_CONFIG: ControllerConfig = (() => {
-  const c = defaultControllerConfig()
+function previewConfig(vehicle: VehicleConfig): ControllerConfig {
+  const c = defaultControllerConfig(vehicle)
   return {
     ...c,
     longitudinal: { ...c.longitudinal, maxAgeMs: 500 },
     lateral: { ...c.lateral, maxAgeMs: 500 },
   }
-})()
+}
 
 /**
  * What the offline controllers would calculate from the live telemetry and the planned route
@@ -35,10 +37,11 @@ const PREVIEW_CONFIG: ControllerConfig = (() => {
 export function useControlPreview(desiredKmh: number | null): ControlOutput | null {
   const { snapshot } = useDashboard()
   const nav = useNavigation()
+  const { config } = useVehicleProfile()
   const [output, setOutput] = useState<ControlOutput | null>(null)
-  const latest = useRef({ snapshot, nav, desiredKmh })
+  const latest = useRef({ snapshot, nav, desiredKmh, config })
   useEffect(() => {
-    latest.current = { snapshot, nav, desiredKmh }
+    latest.current = { snapshot, nav, desiredKmh, config }
   })
 
   useEffect(() => {
@@ -48,7 +51,7 @@ export function useControlPreview(desiredKmh: number | null): ControlOutput | nu
       const now = Date.now()
       const dt = (now - last) / 1000
       last = now
-      const { snapshot: s, nav: n, desiredKmh: wanted } = latest.current
+      const { snapshot: s, nav: n, desiredKmh: wanted, config: vehicle } = latest.current
       const live = s.mode === 'live' && link(s, now).state === 'connected'
       const speedKmh = live ? (s.vehicle?.speedKmh ?? null) : null
       const position = live ? n.position : null
@@ -63,6 +66,7 @@ export function useControlPreview(desiredKmh: number | null): ControlOutput | nu
               : null,
             speedMps: speedKmh === null ? null : speedKmh / 3.6,
             ageMs: s.telemetry ? Math.max(0, now - s.telemetry.receivedAtUnixMs) : null,
+            pitchDeg: live ? (s.position?.pitchDeg ?? null) : null,
           },
           route: n.route,
           alignment: position?.alignment ?? 'unverified',
@@ -70,7 +74,7 @@ export function useControlPreview(desiredKmh: number | null): ControlOutput | nu
           speedLimitMps: limit === null ? null : limit / 3.6,
           dt,
         },
-        PREVIEW_CONFIG,
+        previewConfig(vehicle),
       )
       state = next
       setOutput(out)

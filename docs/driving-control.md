@@ -1,66 +1,113 @@
-# Control calculation (offline)
+# Vehicle dynamics and control calculation (offline)
 
-RoadPilot calculates what an acceleration, braking and steering controller would demand for a solo truck. **These are calculations only.** Nothing is sent to ETS2 or ATS, the input plugin is not opened, the Supervisor stays disabled, the Live Sink and Input Pipe stay inactive and Stage F stays locked. The controllers have no connection to `src-tauri/src/control/`; any future live use needs a separate, explicitly authorized phase that routes the values through the existing supervisor and its interlocks.
+RoadPilot calculates what an acceleration, braking and steering controller would demand for a solo truck, keeps a profile of the truck's parameters, estimates some of them from the player's own driving and simulates the controllers. **All of this is calculation and observation only.** Nothing is sent to ETS2 or ATS, the input plugin is not opened, the Supervisor stays disabled, the Live Sink and Input Pipe stay inactive and Stage F stays locked. Nothing here is connected to `src-tauri/src/control/`; any live use needs a separate, explicitly authorized phase that routes values through the existing supervisor and its interlocks. Good simulation results are not such an authorization.
 
-Source: `src/domain/driving/` (pure TypeScript, no I/O). The Driving page shows the live evaluation in the _Control calculation_ card.
+Source: `src/domain/driving/` (pure TypeScript, no I/O), `src/state/vehicleStore.ts` (local storage), `src/ui/driving/`.
 
 ## Modules
 
-| File               | Purpose                                                                                                         |
-| ------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `vehicleModel.ts`  | Vehicle configuration (defaults, trailer slot, measured overrides) and a kinematic bicycle model for simulation |
-| `longitudinal.ts`  | Target speed → acceleration demand → throttle / brake                                                           |
-| `lateral.ts`       | Route and pose → steering target (Pure Pursuit)                                                                 |
-| `routeGeometry.ts` | Progress and signed cross-track on a route, point ahead, curvature-based speed limit                            |
-| `controller.ts`    | Combines both, speed limits (desired, game limit, curve, route end, tracking), warnings                         |
-| `simulation.ts`    | Closed-loop offline simulation of the controllers driving the model along a route                               |
-
-The controllers are pure step functions (`state, input → state, output`) and are tested separately and together.
-
-## Longitudinal controller
-
-- **Approach:** ramped target speed, PI on the speed error plus feed-forward of the ramp's acceleration, demand limited in size and jerk, and a mode with hysteresis (accelerate / coast / brake). Integrator with anti-windup.
-- **Why:** a heavy truck with an automatic gearbox responds slowly and smoothly; the output must not chatter. A derivative term only amplifies speed noise, and a model-predictive controller would need parameters that are not measured. The hysteresis keeps throttle and brake from alternating around zero demand.
-- **Three separate values:** the _desired_ speed (input), the _calculated_ demand (output) and the _actual_ telemetry speed. The ramp starts at the actual speed, so the first step makes no jump.
-- **Limits** (defaults): acceleration 1.0 m/s², deceleration 2.5 m/s², jerk 1.5 m/s³, target rise 0.8 m/s² and fall 2.0 m/s².
-- **Neutral state:** missing, invalid, stale (older than 150 ms in the controller; 500 ms in the dashboard preview, which sees telemetry at about 10 Hz), reversing, an invalid target or an invalid time step give zero throttle and brake, a cleared integrator and a reason. Stopped with a target of zero, the brake is held (default 0.3).
-
-## Steering controller
-
-- **Approach:** Pure Pursuit with a speed-dependent lookahead (6 m + 0.8 s · speed, at most 40 m); the angle is limited by the lateral acceleration allowed at that speed, smoothed (τ 0.15 s) and rate limited (0.8 per second of the normalized steering).
-- **Why:** the route is a polyline of estimated road centres, and the map position is only partly verified. Pure Pursuit tolerates small offsets and noisy geometry and needs no path derivative; Stanley's cross-track term reacts strongly to exactly the offsets that cannot be trusted.
-- **Curves:** the speed ahead is limited by the curvature of the route (`sqrt(a_lat / κ)`) and by how hard the truck can brake before it. If the steering the route needs exceeds the cap at the current speed, the speed is limited too (_off the line_).
-- **Sign:** positive = left, as the game's steering input. Heading error is positive when the route is to the left; cross-track is positive when the truck is right of the route.
-
-### Localization uncertainty
-
-The steering target is **refused** instead of guessed when:
-
-- the map alignment is **not verified** for the game (ETS2),
-- the truck is more than 12 m from the route,
-- the truck points more than 90° away from the route,
-- the pose, speed or time step is invalid or stale, or there is no route.
-
-On ATS, where the alignment was checked in one region only, a target is calculated and marked _degraded_, with a warning. When a target disappears the steering output relaxes to centre at the rate limit, never in a jump. The longitudinal controller needs only speed and works without a route.
+| File                | Purpose                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| `vehicleProfile.ts` | Parameter definitions (unit, range, default), sources and quality, layering, profiles |
+| `vehicleModel.ts`   | Longitudinal and lateral physics, capability, steering compensation                   |
+| `longitudinal.ts`   | Target speed → acceleration demand → throttle / brake                                 |
+| `lateral.ts`        | Route and pose → steering target (Pure Pursuit)                                       |
+| `routeGeometry.ts`  | Progress and signed cross-track on a route, point ahead, curvature-based speed limit  |
+| `controller.ts`     | Combines both; speed limits, road gradient, warnings                                  |
+| `calibration.ts`    | Passive estimates from live telemetry                                                 |
+| `simulation.ts`     | Closed-loop simulation                                                                |
+| `metrics.ts`        | Performance figures of a run                                                          |
+| `scenarios.ts`      | Deterministic scenarios                                                               |
 
 ## Vehicle parameters
 
-Nothing is measured. `SOLO_TRUCK_DEFAULTS` holds documented defaults: wheelbase 4.5 m, maximum wheel angle 30°, acceleration / deceleration / lateral acceleration limits 1.0 / 2.5 / 1.2 m/s². The telemetry's wheelbase replaces the default through `withMeasured` when it is plausible (2–9 m). The mapping of the normalized steering input to a wheel angle is unverified. Every output carries the warning _vehicle parameters are defaults_ while any default is in use. The configuration has a `trailer: null` slot; trailer support is not implemented.
+Nothing is measured. Each parameter has a unit and a valid range, and the active value has a **source** and a **quality**:
 
-## Evaluation
+| Source      | Meaning                                                             | Quality       |
+| ----------- | ------------------------------------------------------------------- | ------------- |
+| `default`   | Documented assumption for a solo tractor unit                       | none          |
+| `telemetry` | Calculated from what the game reports (wheelbase only)              | medium        |
+| `estimated` | From passive calibration, only after the user adopted it            | low or medium |
+| `user`      | Entered by the user; not checked by RoadPilot                       | medium        |
+| `unknown`   | No value: yaw inertia, understeer factor, steering speed dependence | none          |
 
-`simulate()` runs the controllers against the kinematic model at 25 Hz. The tests cover:
+Layers, weakest first: default, telemetry, estimated, user. A value outside its range is ignored, never clamped. `high` quality is defined but never assigned, because nothing is verified against an independent measurement.
 
-- reaching and holding a target speed (no overshoot above 0.8 m/s, pedal steps under 0.25, few mode changes) and slowing without exceeding the deceleration limit,
-- stopping at the end of a route,
-- a 40 m radius corner (cross-track under 2.5 m, speed reduced in the corner) and the steering limits and rate,
-- convergence from an offset and a heading error on a straight road,
-- stale telemetry mid-run (all demands zero at once), missing and invalid inputs,
-- refusal for unverified alignment, large offset, wrong direction, invalid pose, no route.
+Defaults: wheelbase 4.5 m, front load share 0.65, mass 8500 kg, largest wheel angle 30°, steering rate 0.5 rad/s, steering response 0.15 s, cornering stiffness 400 / 900 kN/rad, grip 0.8, engine 330 kW, drive force 20 kN, full-brake deceleration 5 m/s², response times 0.35 s (drive) and 0.3 s (brake), rolling resistance 0.007, drag area 6 m², comfort limits 1.0 / 2.5 / 1.2 m/s² (acceleration, deceleration, lateral).
+
+**Profiles** are kept per game and truck (`ats:Kenworth W900`), so nothing learned in one game or truck is used in another. Until a game reports a truck, a default profile is active. User values, adopted estimates and calibration samples are stored in local storage and validated when read.
+
+## ATS and ETS2
+
+Both games use the same telemetry model, but RoadPilot assumes nothing about them being alike. The defaults are identical because there is no data to make them differ. The card states the limits per game: on ATS the steering direction and input response are not verified and the map alignment was checked in one region only; on ETS2 telemetry, input response and map alignment are all unverified, and no steering target is calculated.
+
+## Vehicle model
+
+- **Longitudinal:** `a = pedals − rolling − air − g·sin(pitch)`. Full throttle gives `min(drive force, power / v) / mass`; full brake a fixed deceleration. Drivetrain and brakes respond with first-order lags.
+- **Lateral:** single-track (bicycle) model with linear tyres limited by grip, yaw inertia (unknown: mass × the two axle distances) and a lagged, rate-limited steering actuator. Below 3 m/s it is kinematic, above 6 m/s dynamic, blended between. With the default tyres the understeer factor is about 0.0105 s²/m, so at 22 m/s the truck yaws less than half as much as the wheel angle alone would give.
+- **Known understeer** sets the rear stiffness of the model so that it responds as observed.
+- A trailer is not modelled. `VehicleConfig.trailer` is `null`; a trailer adds its own state in `vehicleModel.ts` without changing the controller interfaces.
+
+## Longitudinal controller
+
+- Ramped target speed; PI on the speed error plus feed-forward of the ramp's acceleration and of the road resistance and gradient; pedals scaled by what the truck can do at this speed; demand limited in size and jerk (1.5 m/s³, 2.5 m/s³ into braking); hysteresis between accelerate, coast and brake.
+- The ramp **eases into the target** (`rampEaseMs3` 1.2), and the integrator is **frozen while it ramps** or while a pedal is saturated.
+- Without a pitch value a level road is assumed and a warning is shown. Downhill, less deceleration is counted on when planning ahead.
+- **Neutral state:** missing, invalid, stale (older than 150 ms; 500 ms in the preview, which sees telemetry at about 10 Hz) or reversing speed, an invalid target or time step give zero pedals, a cleared integrator and a reason. Stopped with a target of zero, the brake is held.
+
+## Steering controller
+
+- Pure Pursuit with a speed-dependent lookahead (6 m + 0.8 s · speed, at most 40 m), angle limited by the allowed lateral acceleration, smoothed (τ 0.15 s) and rate limited.
+- The pose is **predicted over the steering lag** (actuator plus smoothing) and the aim point moves with it.
+- A known understeer factor is compensated to a quarter, and a known speed dependence of the steering fully. Unknown ones are not compensated.
+- Curve speed is `sqrt(a_lat / κ)` with braking distance; if the route needs more steering than the cap allows, the speed is limited too.
+- Sign: positive = left. Heading error is positive when the route is to the left; cross-track is positive when the truck is right of the route.
+
+### Localization uncertainty
+
+The steering target is **refused** instead of guessed when the map alignment is not verified, the truck is more than 12 m from the route or points more than 90° away from it, or pose, speed or time step are invalid or stale, or there is no route. On a regionally checked alignment the target is marked _degraded_. A lost target relaxes to centre at the rate limit.
+
+### Why these changes
+
+Measured in the scenarios with the default profile:
+
+| Change                                 | Effect                                                                                  |
+| -------------------------------------- | --------------------------------------------------------------------------------------- |
+| Ramp easing into the target            | Undershoot when braking 22 → 8 m/s: 1.9 → 0.4 m/s; settling 10.7 → 6.8 s                |
+| Prediction over the steering lag       | Largest path error with 200 ms input delay: 1.9 → 1.0 m; noisy: 1.15 → 0.34 m           |
+| Understeer compensation, quarter share | With a matching truck: S-curve 0.48 → 0.22 m, delay 1.00 → 0.61 m, corner 0.26 → 0.32 m |
+
+Tried and rejected: shortening the lookahead in curves (no benefit), full understeer compensation (over-steers together with the prediction), and a very gentle ramp easing (brakes too late for corners).
+
+## Passive calibration
+
+The application observes every live frame and keeps at most 300 samples per relation. It sends nothing and asks for no manoeuvre.
+
+| Estimate                    | From                                                    | Needs                               |
+| --------------------------- | ------------------------------------------------------- | ----------------------------------- |
+| Largest road wheel angle    | wheel angle / steering input at ≤ 8 m/s, steady         | 30 samples, both directions, ± 10 % |
+| Steering reduction at speed | the same ratio at ≥ 12 m/s against the low-speed one    | the angle estimate, 30 samples      |
+| Understeer factor           | yaw rate against wheel angle at ≥ 8 m/s, steady         | 40 samples                          |
+| Full-brake deceleration     | deceleration per brake input, minus resistance          | 30 samples, ± 15 %                  |
+| Drive force, engine power   | full throttle at low / high speed; **assumes the mass** | 30 samples, ± 20 %                  |
+
+Samples are rejected (and counted by reason) while paused, after a gap over 500 ms, standing or reversing, while an input changes (it must be steady for 0.8 s), and for the pedal relations on a slope over 1° or without pitch, with retarder, engine or parking brake, or when the reported acceleration disagrees with the change in speed. Understeer and pedal samples are rejected when a loaded job suggests a trailer: **telemetry has no trailer flag**, so a trailer without a job is not detected.
+
+The steering, yaw and heading directions are compared and reported as expected, inverted or undetermined.
+
+An estimate is offered only when the samples agree; otherwise the status says _not enough data_ or _samples disagree_. **It changes nothing until the user chooses _Use estimates_.** The calibration status is _not calibrated_, _collecting_ or _some estimates, unverified_; there is no "calibrated" state. Mass, inertia, tyre values and response times are not estimated: 10 Hz telemetry cannot resolve them.
+
+## Simulation
+
+`simulate()` runs the controllers against the model at 25 Hz. The simulated truck may differ from what the controllers assume; road gradient, input delay, noise, stale and missing telemetry can be added. `metricsOf()` reports speed error, overshoot, settling time, braking response, path and heading error, largest lateral acceleration, steering rate, reversals and whether the route was held.
+
+Scenarios: pull away, brake to a lower speed, start beside the route, corner, S-curve, hill, noisy position, telemetry dropout, 200 ms input delay, twice the assumed mass. All are deterministic. The _Offline simulation_ card runs them with the active profile.
 
 ## Limits
 
-- The model is a kinematic bicycle with a first-order drivetrain; it has no mass, tyre or suspension dynamics. The controllers have been evaluated only against this model, never against the game.
-- The game's response to throttle, brake and steering input, the steering sign and range, and the effect of the input plugin have not been verified (see [control.md](control.md)).
-- The preview in the application runs while the player drives; its controller state only follows the vehicle and is never fed back.
-- Route geometry is estimated and not lane-accurate; the controllers target the route centre line, not a lane.
+- The model is plausible, not identified from the game. The controllers have been evaluated only against it.
+- The dynamics fields, the wheelbase calculation and the sign conventions are **not verified in a running game** (see [telemetry.md](telemetry.md#verification-status)). Calibration has only been tested with synthetic data.
+- Gradient comes from the truck's pitch, which also moves with the suspension. There is no elevation along the route, so hills ahead are not anticipated.
+- Noisy position makes the steering demand reverse often (small movements), which a live use would have to filter further.
+- Route geometry is estimated and not lane-accurate; the controllers target the route centre line.
+- The preview runs while the player drives; its controller state only follows the vehicle and is never fed back.

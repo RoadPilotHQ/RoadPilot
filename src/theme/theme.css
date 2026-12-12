@@ -1810,3 +1810,62 @@ button:focus-visible {
   color: #b34700;
   font-size: 13px;
 }
+
+.control-warnings:empty {
+  display: none;
+}
+
+/* Vehicle profile and simulation */
+.control-details {
+  margin-top: 10px;
+}
+
+.control-details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.vehicle-params,
+.vehicle-notes {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.vehicle-param {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.vehicle-param input {
+  width: 7.5em;
+}
+
+.vehicle-param input[aria-invalid='true'] {
+  border-color: #b34700;
+}
+
+.vehicle-param-unit,
+.vehicle-param-source {
+  color: var(--text-muted);
+}
+
+.vehicle-param-source,
+.vehicle-param-error {
+  grid-column: 1 / -1;
+}
+
+.vehicle-param-error {
+  color: #b34700;
+}
+
+.vehicle-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}

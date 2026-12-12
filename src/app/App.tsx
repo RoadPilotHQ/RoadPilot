@@ -4,6 +4,7 @@ import { ControlProvider } from '@/state/ControlProvider'
 import { DashboardProvider, useDashboard } from '@/state/DashboardProvider'
 import { MapProvider } from '@/state/MapProvider'
 import { NavigationProvider } from '@/state/NavigationProvider'
+import { VehicleProvider } from '@/state/VehicleProvider'
 import { TopNav, type PageId } from '@/ui/components/TopNav'
 import { AboutPage } from '@/ui/pages/AboutPage'
 import { DrivingPage } from '@/ui/pages/DrivingPage'
@@ -55,7 +56,9 @@ export function App({
         <ControlProvider source={controlSource}>
           <MapProvider source={mapSource}>
             <NavigationProvider source={navigationSource}>
-              <Shell />
+              <VehicleProvider>
+                <Shell />
+              </VehicleProvider>
             </NavigationProvider>
           </MapProvider>
         </ControlProvider>

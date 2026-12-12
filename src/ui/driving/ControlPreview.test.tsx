@@ -35,9 +35,7 @@ describe('control calculation card', () => {
     await waitFor(() =>
       expect(card().getByText('Mode').nextSibling).toHaveTextContent('Accelerate'),
     )
-    expect(
-      card().getByText(/Vehicle parameters \(wheelbase.* defaults, not measured/),
-    ).toBeVisible()
+    expect(card().getByText(/Some vehicle parameters are defaults, not measured/)).toBeVisible()
     expect(card().getByText(/not sent to the game and do not change anything/)).toBeVisible()
   })
 })

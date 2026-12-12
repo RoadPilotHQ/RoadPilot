@@ -7,6 +7,7 @@ import { useControlPreview } from '@/state/useControlPreview'
 import { Card } from '../components/controls'
 import { useLink, useUnitSystem } from '../useLink'
 import { useVehicleFormat } from '../vehicle/format'
+import { VehicleDynamicsDetails, VehicleLimitations } from './VehicleDynamicsDetails'
 
 const STEP_KMH = 5
 const MIN_KMH = 0
@@ -152,6 +153,8 @@ export function ControlPreview() {
           ))}
         </ul>
       ) : null}
+      <VehicleLimitations />
+      <VehicleDynamicsDetails out={out} />
       <p className="note">{f.t('ctl.note')}</p>
     </Card>
   )

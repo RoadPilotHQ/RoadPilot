@@ -7,7 +7,7 @@ This page describes the control foundation built in Phase 4.4: how RoadPilot tur
 - **Dry run is the only operating mode.** Commands are generated, bounded and encoded in the exact byte format of the input plugin, then logged and discarded. The input plugin's pipe (`roadpilot-input-v1`) is never opened. There is no setting, preference, configuration flag or command that enables transmission; enabling it requires a separate, explicitly authorized development phase.
 - **Schema 2 live telemetry is not yet verified in gameplay.** Only the schema 1 plugin (speed, RPM, gear) has been live-tested, in ATS. All control behaviour below is verified by automated tests with simulated frames.
 - **The input plugin has not been tested in-game.** Whether ATS or ETS2 accept its axes, the steering sign and range, and the interaction with manual controls are unverified.
-- **No autonomous steering or speed controller exists.** The pipeline asks a request source for values; the only source in the application is a neutral one (no steering, no throttle, no brake).
+- **No autonomous steering or speed controller is connected to this pipeline.** The offline calculation in [driving-control.md](driving-control.md) is separate from it. The pipeline asks a request source for values; the only source in the application is a neutral one (no steering, no throttle, no brake).
 
 ## Data flow
 
