@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Moves one axis of the RoadPilot input plugin, to check it in ATS or ETS2.
+    Moves one axis of the RoadPilot input plugin, to bind it in ATS or ETS2 and to check it.
 
 .DESCRIPTION
     Writes protocol v2 messages (RoadPilot-SDK, docs/PROTOCOL.md) every 30 ms. It bypasses all
@@ -14,8 +14,9 @@
     what it handed to the game, and fails if that did not happen. An older plugin only
     receives; the script says so and cannot confirm delivery.
 
-    The plugin needs no controller selection or axis binding in the game. It may not be read
-    while the game is paused or in the background.
+    The game reads the plugin only after RoadPilot Input is selected as a controller, and the
+    truck reacts only to a bound axis. No script can do either. The game may not read the
+    plugin while it is paused or in the background.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File send-axis.ps1 -Axis steering
@@ -176,14 +177,14 @@ if ($acknowledged) {
         $status.Accepted, $status.Rejected, $Axis, $delivered)
     if ($status.Accepted -eq 0) { throw 'The plugin accepted no command.' }
     if (-not $polled) {
-        throw ('The game never asked the device for input while the script ran. Click into the game ' +
-            'window and drive view, then run again. If it still happens, send the [roadpilot-input] ' +
-            'lines of game.log.txt.')
+        throw ('The game never asked the device for input while the script ran. Select RoadPilot Input ' +
+            'as a controller in the controls options, click into the game window and run again. If ' +
+            'it still happens, restart the game.')
     }
     if ($Axis -eq 'steering') {
         Write-Host ('Handed to the game: left up to {0:0.00}, right up to {1:0.00}.' -f $mostLeft, $mostRight)
     }
     if ($delivered -eq 0 -and $Direction -ne 'Neutral') { throw "The plugin handed no $Axis to the game." }
-    Write-Host ('The game received the values. If nothing moved, check that the installed ' +
-        'roadpilot-input.dll is the current one and restart the game.')
+    Write-Host ("The values reached the game's input interface. If nothing moved, the $Axis axis is not " +
+        'bound: Options > Controls, assign it while this script runs.')
 }

@@ -57,15 +57,15 @@ Live output is off at every start of the application and can only be selected wh
 ## Setup
 
 1. Build `roadpilot-input.dll` (RoadPilot-SDK) and copy it to `<game>\bin\win_x64\plugins\`, next to the RoadPilot telemetry plugin, with the game closed. Remove ETS2LA and other driving assistants.
-2. Check the axes. No controller selection or binding is needed: the plugin is a semantical input device that feeds the game's steering, throttle and brake directly. If an earlier version had you select _RoadPilot Input_ as a controller, set the input type back to your own. Close RoadPilot, stand still with the parking brake on and run:
+2. Select the controller and bind the axes. Close RoadPilot and stand still with the parking brake on. In the game's controls options select _RoadPilot Input_ as a controller (keyboard stays available), then start the helper and assign the steering axis while it moves:
 
    ```
-   powershell -ExecutionPolicy Bypass -File tools\input-binding\send-axis.ps1 -Axis steering -Delay 10
+   powershell -ExecutionPolicy Bypass -File tools\input-binding\send-axis.ps1 -Axis steering -Seconds 60 -Delay 10
    ```
 
-   Click into the game during the delay. Then `-Axis throttle` and `-Axis brake`. A positive steering value must turn the truck's wheel **left**. Check each side on its own with `-Direction Left`, `-Direction Right` and `-Direction Neutral` (the wheel must stay centred), then without `-Direction`, which alternates. Stop here if any of them differs. The helper reports what the plugin accepted and what it handed to the game. If it cannot connect or reports that nothing reached the game, look for `[roadpilot-input]` lines in `game.log.txt` (RoadPilot-SDK, `docs/PROTOCOL.md`).
+   Do not bind throttle or brake before steering has passed. Then check each side on its own with `-Direction Left`, `-Direction Right` and `-Direction Neutral`, without clicking away from the game. A positive steering value must turn the truck's wheel **left** (invert the axis in the game if it does not), and neutral must bring the wheel to the centre. Stop here if any of them differs. If the helper reports that nothing reached the game, look for `[roadpilot-input]` lines in `game.log.txt` (RoadPilot-SDK, `docs/PROTOCOL.md`).
 
-3. Use an automatic gearbox, engine on. Check that your own wheel or keyboard still works with the plugin installed.
+3. Use an automatic gearbox, engine on. Check that your keyboard still works while the RoadPilot axes are bound.
 
 ## Test levels
 
