@@ -7,6 +7,9 @@
     of RoadPilot's safety checks: use it only with the truck standing and the parking brake on.
     Close RoadPilot first; the plugin accepts one client. Ends with a disarm.
 
+    Steering alternates by default: 2 s left, then 2 s right. -Direction holds one side or
+    neutral instead, so that each can be checked on its own.
+
     With a plugin that answers status queries, the script shows what the plugin accepted and
     what it handed to the game, and fails if that did not happen. An older plugin only
     receives; the script says so and cannot confirm delivery.
@@ -16,11 +19,16 @@
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File send-axis.ps1 -Axis steering
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File send-axis.ps1 -Axis steering -Direction Right -Seconds 8
 #>
 param(
     [Parameter(Mandatory)][ValidateSet('steering', 'throttle', 'brake')][string]$Axis,
     [ValidateRange(3, 60)][int]$Seconds = 20,
     [ValidateRange(0.1, 1.0)][double]$Amount = 0.5,
+    # Steering only.
+    [ValidateSet('Both', 'Left', 'Right', 'Neutral')][string]$Direction = 'Both',
     # Time to switch to the game before the axis moves.
     [ValidateRange(0, 30)][int]$Delay = 5,
     # Only for trying the script against the SDK's test host.
@@ -28,6 +36,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Axis -ne 'steering' -and $Direction -ne 'Both') { throw '-Direction applies to -Axis steering only.' }
 
 function New-Message([bool]$Enabled, [double]$Throttle, [double]$Brake, [double]$Steering) {
     $stream = New-Object System.IO.MemoryStream
@@ -98,6 +107,8 @@ try {
 }
 
 $delivered = 0.0
+$mostLeft = 0.0
+$mostRight = 0.0
 $polled = $false
 $status = $null
 try {
@@ -109,16 +120,23 @@ try {
         Write-Warning ('Connected to an older plugin without status replies: delivery cannot be confirmed. ' +
             'Build and install the current roadpilot-input.dll, then restart the game.')
     }
-    Write-Host "Switch to the game. $Axis starts moving in $Delay s, for $Seconds s. Ctrl+C stops."
+    Write-Host "Switch to the game. $Axis$(if ($Axis -eq 'steering') { " ($Direction)" }) starts moving in $Delay s, for $Seconds s. Ctrl+C stops."
     Start-Sleep -Seconds $Delay
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
     $count = 0
     while ($clock.Elapsed.TotalSeconds -lt $Seconds) {
-        # Two seconds one way, two seconds back.
+        # Two seconds one way (steering: left, positive), two seconds the other.
         $wave = [math]::Sin($clock.Elapsed.TotalSeconds * [math]::PI / 2)
         $steering = 0.0; $throttle = 0.0; $brake = 0.0
         switch ($Axis) {
-            'steering' { $steering = $Amount * $wave }
+            'steering' {
+                $steering = switch ($Direction) {
+                    'Both' { $Amount * $wave }
+                    'Left' { $Amount }
+                    'Right' { - $Amount }
+                    'Neutral' { 0.0 }
+                }
+            }
             'throttle' { $throttle = $Amount * [math]::Abs($wave) }
             'brake' { $brake = $Amount * [math]::Abs($wave) }
         }
@@ -136,6 +154,10 @@ try {
                     'brake' { $status.Brake }
                 }
                 $delivered = [math]::Max($delivered, [math]::Abs($value))
+                if ($Axis -eq 'steering') {
+                    $mostLeft = [math]::Max($mostLeft, [double]$value)
+                    $mostRight = [math]::Max($mostRight, - [double]$value)
+                }
             }
         }
         Start-Sleep -Milliseconds 30
@@ -158,7 +180,10 @@ if ($acknowledged) {
             'window and drive view, then run again. If it still happens, send the [roadpilot-input] ' +
             'lines of game.log.txt.')
     }
-    if ($delivered -eq 0) { throw "The plugin handed no $Axis to the game." }
+    if ($Axis -eq 'steering') {
+        Write-Host ('Handed to the game: left up to {0:0.00}, right up to {1:0.00}.' -f $mostLeft, $mostRight)
+    }
+    if ($delivered -eq 0 -and $Direction -ne 'Neutral') { throw "The plugin handed no $Axis to the game." }
     Write-Host ('The game received the values. If nothing moved, check that the installed ' +
         'roadpilot-input.dll is the current one and restart the game.')
 }

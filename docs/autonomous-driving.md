@@ -63,7 +63,7 @@ Live output is off at every start of the application and can only be selected wh
    powershell -ExecutionPolicy Bypass -File tools\input-binding\send-axis.ps1 -Axis steering -Delay 10
    ```
 
-   Click into the game during the delay. Then `-Axis throttle` and `-Axis brake`. A positive steering value must turn the truck's wheel **left** (the helper's wave starts positive); if it turns right first, stop here. The helper reports what the plugin accepted and what it handed to the game. If it cannot connect or reports that nothing reached the game, look for `[roadpilot-input]` lines in `game.log.txt` (RoadPilot-SDK, `docs/PROTOCOL.md`).
+   Click into the game during the delay. Then `-Axis throttle` and `-Axis brake`. A positive steering value must turn the truck's wheel **left**. Check each side on its own with `-Direction Left`, `-Direction Right` and `-Direction Neutral` (the wheel must stay centred), then without `-Direction`, which alternates. Stop here if any of them differs. The helper reports what the plugin accepted and what it handed to the game. If it cannot connect or reports that nothing reached the game, look for `[roadpilot-input]` lines in `game.log.txt` (RoadPilot-SDK, `docs/PROTOCOL.md`).
 
 3. Use an automatic gearbox, engine on. Check that your own wheel or keyboard still works with the plugin installed.
 
