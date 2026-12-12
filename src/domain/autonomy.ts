@@ -27,6 +27,7 @@ export type StopCode =
   | 'parkingBrake'
   | 'reversing'
   | 'invalidTelemetry'
+  | 'notMoving'
 
 export type PipeCode = 'idle' | 'connected' | 'unavailable' | 'failed'
 

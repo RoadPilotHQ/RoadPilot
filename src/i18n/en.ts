@@ -869,10 +869,12 @@ export const en = {
     'The wheels turned against the command. Check the direction of the steering binding.',
   'autonomy.stopReason.steeringIneffective':
     'The wheels did not react. Check that the RoadPilot steering axis is bound.',
-  'autonomy.stopReason.driverOverride': 'You braked: control released.',
+  'autonomy.stopReason.driverOverride': 'You braked or accelerated: control released.',
   'autonomy.stopReason.parkingBrake': 'The parking brake is on.',
-  'autonomy.stopReason.reversing': 'The truck is rolling backwards.',
+  'autonomy.stopReason.reversing': 'The truck is in reverse or rolling backwards.',
   'autonomy.stopReason.invalidTelemetry': 'Invalid telemetry: control released.',
+  'autonomy.stopReason.notMoving':
+    'The truck did not move: check gear, engine and obstacles. Control released.',
 
   'control.title': 'Control',
   'control.mode.dryRun': 'Dry Run',
@@ -968,7 +970,8 @@ export const en = {
   'control.rejection.speedCapExceeded': 'above the speed cap',
   'control.rejection.alreadyArmed': 'already armed',
   'control.rejection.notArmed': 'not armed',
-  'control.rejection.controller': 'no route nearby to take over',
+  'control.rejection.controller':
+    'driving cannot take over: check the route, parking brake, gear and telemetry signals',
   'control.rejection.faultNotReset': 'reset the fault first',
   'control.rejection.notInFault': 'no fault to reset',
   'control.rejection.supersededByDisarm': 'a disarm was requested at the same time',

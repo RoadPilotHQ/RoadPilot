@@ -69,7 +69,17 @@ fn observation(state: &VehicleState) -> Observation {
         throttle_effective: state.throttle_effective,
         brake_effective: state.brake_effective,
         parking_brake: state.parking_brake == Some(true),
+        gear: state.gear,
     }
+}
+
+/// Whether the game reports everything the live checks compare the truck with. Without one of
+/// these a check would silently pass.
+fn reports_driver_signals(state: &VehicleState) -> bool {
+    state.brake_effective.is_some()
+        && state.throttle_effective.is_some()
+        && state.wheel_steering_rot.is_some()
+        && state.parking_brake.is_some()
 }
 
 /// Shared by the application commands and the control loop.
@@ -89,6 +99,7 @@ impl Driving {
         Box::new(Source {
             driving: self.clone(),
             last: IDLE,
+            live: false,
             done: false,
         })
     }
@@ -104,11 +115,19 @@ const IDLE: ControlRequest = ControlRequest {
 struct Source {
     driving: Driving,
     last: ControlRequest,
+    /// Whether this drive began with live output.
+    live: bool,
     done: bool,
 }
 
 impl RequestSource for Source {
     fn next_request(&mut self, state: &VehicleState) -> ControlRequest {
+        // A drive that began as a dry run has its live checks off: it never goes live.
+        if !self.live && self.driving.output.is_live() {
+            self.done = true;
+            self.last = IDLE;
+            return IDLE;
+        }
         // The loop never waits: while an application command holds the controller, the
         // previous request stands for one tick.
         let mut pilot = match self.driving.pilot.try_lock() {
@@ -116,12 +135,19 @@ impl RequestSource for Source {
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
             Err(TryLockError::WouldBlock) => return self.last,
         };
-        self.last = pilot.step(&observation(state));
+        self.last = if self.live && !reports_driver_signals(state) {
+            pilot.let_go()
+        } else {
+            pilot.step(&observation(state))
+        };
         self.done = pilot.wants_disarm();
         self.last
     }
 
     fn may_activate(&mut self, state: &VehicleState) -> bool {
+        if self.driving.output.is_live() && !reports_driver_signals(state) {
+            return false;
+        }
         self.driving
             .pilot()
             .engage_check(&observation(state))
@@ -131,10 +157,10 @@ impl RequestSource for Source {
     fn activated(&mut self) {
         // A request of an earlier drive must never stand in for the first one of this drive.
         self.last = IDLE;
-        let observe_only = !self.driving.output.is_live();
+        self.live = self.driving.output.is_live();
         let mut pilot = self.driving.pilot();
         pilot.reset();
-        pilot.observe_only = observe_only;
+        pilot.observe_only = !self.live;
         self.done = false;
     }
 
@@ -169,7 +195,7 @@ mod tests {
     use crate::control::supervisor::{Command, State};
     use crate::control::vehicle::test_support::{RECEIVED_QPC, slow_frame};
     use crate::control::watchdog::{Heartbeat, SUPERVISOR_TIMEOUT, Watchdog};
-    use roadpilot_telemetry_client::ReceivedTelemetryFrame;
+    use roadpilot_telemetry_client::{ReceivedTelemetryFrame, TelemetryFrame};
     use std::time::{Duration, Instant};
 
     struct Rig {
@@ -180,6 +206,8 @@ mod tests {
         t0: Instant,
         ms: u64,
         seq: u64,
+        /// Changes the frames the simulated game sends.
+        alter: fn(&mut TelemetryFrame),
     }
 
     impl Rig {
@@ -220,6 +248,7 @@ mod tests {
                 t0,
                 ms: 0,
                 seq: 0,
+                alter: |_| {},
             }
         }
 
@@ -236,8 +265,12 @@ mod tests {
                 }
                 if self.ms.is_multiple_of(16) {
                     self.seq += 1;
+                    let mut frame = slow_frame(7, self.seq, self.ms * 1_000);
+                    // The player's feet are off the pedals.
+                    frame.inputs.as_mut().unwrap().throttle_effective = Some(0.0);
+                    (self.alter)(&mut frame);
                     let received = ReceivedTelemetryFrame {
-                        frame: slow_frame(7, self.seq, self.ms * 1_000),
+                        frame,
                         dropped_fields: Vec::new(),
                         received_at: now,
                         received_qpc: RECEIVED_QPC,
@@ -324,6 +357,117 @@ mod tests {
         assert_eq!(rig.core.state(), State::Fault);
         // At most the ticks within the permitted frame age of 150 ms.
         assert!(rig.core.stats().commands_encoded - before <= 4);
+    }
+
+    type Alter = fn(&mut TelemetryFrame);
+
+    /// Drives as with live output, without opening any pipe: only the controller is told.
+    fn judged_as_live(alter: fn(&mut TelemetryFrame)) -> Rig {
+        let mut rig = engaged();
+        rig.driving.pilot().observe_only = false;
+        rig.run(400);
+        assert_eq!(rig.core.state(), State::Active);
+        rig.alter = alter;
+        rig
+    }
+
+    #[test]
+    fn a_takeover_a_parking_brake_and_reverse_gear_end_in_disarmed() {
+        let cases: [(Alter, Stop); 3] = [
+            (
+                |f| f.inputs.as_mut().unwrap().throttle_effective = Some(1.0),
+                Stop::DriverOverride,
+            ),
+            (
+                |f| f.truck.as_mut().unwrap().parking_brake = Some(true),
+                Stop::ParkingBrake,
+            ),
+            (
+                |f| f.truck.as_mut().unwrap().gear = Some(-1),
+                Stop::Reversing,
+            ),
+        ];
+        for (alter, expected) in cases {
+            let mut rig = judged_as_live(alter);
+            // The parking brake and reverse gear brake first and release at a standstill.
+            rig.run(600);
+            assert_eq!(rig.driving.pilot().telemetry().stop, Some(expected));
+            assert_eq!(rig.driving.pilot().telemetry().throttle, 0.0);
+            if expected == Stop::DriverOverride {
+                assert_eq!(rig.core.state(), State::Disabled);
+                assert_eq!(rig.core.stats().disarms_encoded, 1);
+            } else {
+                rig.alter = |f| f.truck.as_mut().unwrap().speed_mps = Some(0.0);
+                rig.run(200);
+                assert_eq!(rig.core.state(), State::Disabled);
+                assert_eq!(rig.core.stats().disarms_encoded, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_truck_that_never_moves_ends_in_disarmed() {
+        let mut rig = judged_as_live(|f| f.truck.as_mut().unwrap().speed_mps = Some(0.0));
+        rig.run(11_000);
+        assert_eq!(rig.driving.pilot().telemetry().stop, Some(Stop::NotMoving));
+        assert_eq!(rig.core.state(), State::Disabled);
+        assert_eq!(rig.core.stats().disarms_encoded, 1);
+    }
+
+    fn standing_state() -> VehicleState {
+        let mut frame = slow_frame(7, 1, 1_000);
+        frame.truck.as_mut().unwrap().speed_mps = Some(0.0);
+        frame.inputs.as_mut().unwrap().throttle_effective = Some(0.0);
+        let p = frame.placement.as_mut().unwrap();
+        (p.x, p.z, p.heading) = (0.0, 0.0, 0.0);
+        VehicleState::from_frame(&frame).unwrap()
+    }
+
+    fn on_a_route() -> Driving {
+        let driving = Driving::default();
+        driving
+            .pilot()
+            .set_path(pilot::Path::new([[0.0, 0.0], [0.0, -500.0]]));
+        driving
+    }
+
+    #[test]
+    fn live_output_needs_every_signal_the_checks_rely_on() {
+        let without: [fn(&mut VehicleState); 4] = [
+            |s| s.brake_effective = None,
+            |s| s.throttle_effective = None,
+            |s| s.wheel_steering_rot = None,
+            |s| s.parking_brake = None,
+        ];
+        for remove in without {
+            let mut lacking = standing_state();
+            remove(&mut lacking);
+            let driving = on_a_route();
+            let mut source = driving.source();
+            assert!(source.may_activate(&lacking), "a dry run may");
+            driving.output.set_live(true);
+            assert!(!source.may_activate(&lacking));
+            assert!(source.may_activate(&standing_state()));
+            // Lost during a live drive: everything is released.
+            source.activated();
+            source.next_request(&standing_state());
+            let r = source.next_request(&lacking);
+            assert_eq!((r.throttle, r.brake, r.steering), (0.0, 0.0, Some(0.0)));
+            assert!(source.wants_disarm());
+        }
+    }
+
+    #[test]
+    fn a_dry_run_drive_never_goes_live() {
+        let driving = on_a_route();
+        let mut source = driving.source();
+        source.activated();
+        for _ in 0..50 {
+            source.next_request(&standing_state());
+        }
+        driving.output.set_live(true);
+        assert_eq!(source.next_request(&standing_state()), IDLE);
+        assert!(source.wants_disarm());
     }
 
     #[test]

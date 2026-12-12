@@ -13,7 +13,7 @@ Single player only. Multiplayer mods generally forbid autopilots.
 | Follow the planned route, a chosen distance right of its centre line | See lanes: the route is the road's estimated centre |
 | Slow for curves and for the end of the route, stop there             | Know speed limits, signs or traffic lights          |
 | Stop when it leaves the route or the steering does not react         | See other vehicles or obstacles                     |
-| Release when you brake, or on any telemetry fault                    | Detect that you are steering                        |
+| Release when you brake or accelerate, or on telemetry faults         | Detect that you are steering                        |
 |                                                                      | Shift gears, indicate, or handle trailers           |
 
 ## Architecture
@@ -55,20 +55,43 @@ The acceleration limit is a control goal, not a guarantee: a downhill road or a 
 
 ## Safety
 
-| Event                                        | Reaction                                             |
-| -------------------------------------------- | ---------------------------------------------------- |
-| Emergency stop button                        | Full brake until standing, then release              |
-| Stop button, destination, off route (> 12 m) | Controlled brake to a standstill, then release       |
-| Your brake, clearly above the controller's   | Release at once                                      |
-| Wheels turn against or ignore the command    | Steering centred, brake to a standstill, release     |
-| Pause, stale or invalid telemetry, reconnect | Fault: release at once, **no braking**               |
-| A value that is not a number reaches control | Release at once, **no braking**, then disarm         |
-| Speed above 50 km/h                          | Fault: release at once                               |
-| Control loop silent, output not writable     | Gate cut: disarm; the plugin also times out (150 ms) |
+| Event                                                            | Reaction                                                           |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Emergency stop button                                            | Full brake until standing, then release                            |
+| Stop button, destination, off route (> 12 m)                     | Controlled brake to a standstill, then release                     |
+| Your brake or accelerator, 0.25 above the controller's for 0.3 s | Release at once, also during a stop (not during an emergency stop) |
+| Any brake of yours, 0.05 above the controller's                  | Throttle 0 at once; rises again from 0                             |
+| Parking brake, at any speed                                      | Brake to a standstill, release                                     |
+| Reverse gear, or rolling backwards                               | Activation refused; else brake to a standstill, release            |
+| Under power below 0.5 m/s for 10 s                               | Release (neutral, engine off, blocked)                             |
+| Live drive: pedal, wheel-angle or parking-brake signal missing   | Activation refused; during a drive release at once                 |
+| Live output selected during a drive begun as a dry run           | Release at once; nothing is sent                                   |
+| Wheels turn against or ignore the command                        | Steering centred, brake to a standstill, release                   |
+| Pause, stale or invalid telemetry, reconnect                     | Fault: release at once, **no braking**                             |
+| A value that is not a number reaches control                     | Release at once, **no braking**, then disarm                       |
+| Speed above 50 km/h                                              | Fault: release at once                                             |
+| Control loop silent, output not writable                         | Gate cut: disarm; the plugin also times out (150 ms)               |
 
 _Release controls now_ disarms immediately from any state. **In a fault the truck is not braked**: without trustworthy telemetry RoadPilot lets go, and you must drive.
 
 Limits for autonomous driving: steering ±0.5 (rate 0.8/s), throttle 0.6 (the controller itself stops at the selected throttle limit), brake 1.0, speed cap 14 m/s, selectable top speed 5–40 km/h. These are wider than the pipeline's earlier test defaults (0.15, 0.10, 5 m/s).
+
+The takeover, standstill and signal checks compare the truck with what was sent, so **a dry run does not perform them** (parking brake, reverse gear and the braking throttle cut do apply).
+
+## Taking over
+
+- **Brake with the keyboard.** RoadPilot's bound axes replace your wheel's and pedals' axes, so assume a physical wheel or pedal does nothing while they are bound, also after RoadPilot has released. The keyboard is expected to work in addition to the bound axes; verify that first (checklist below).
+- **Your steering is not detected.** Steering against RoadPilot does not end the drive; brake to take over.
+- _Emergency stop_ and _Release controls now_ are buttons in the RoadPilot window; there is no global hotkey. Keep the window reachable (second monitor) and check that the game does not pause when you click it, because a pause releases control without braking.
+- After any release the truck is **not held**: an automatic gearbox may creep. Apply the parking brake.
+
+## Before a live drive
+
+1. Keyboard brake and steering work with the RoadPilot axes bound.
+2. Pedals read 0 at rest in the game (see Setup).
+3. Engine on, automatic gearbox in Drive, parking brake off.
+4. Empty, flat, straight road; no trailer for the first attempt; you watch the road, ready on the keyboard.
+5. A dry run on the same road first.
 
 Live output is off at every start of the application and can only be selected while disabled. Driving starts only with _Start driving_.
 
@@ -120,6 +143,6 @@ Before level 3, do a dry run on the same road: the panel then shows what would b
 - The controller's truck values (wheelbase 4 m, 36° wheel angle at full input) are assumptions, not the calibrated vehicle profile.
 - No lane data in the running application, so the lane offset must be chosen by hand and is wrong on roads of other widths. Sharp junction turns will likely leave the lane.
 - The route has no elevation; hills are not anticipated.
-- Reaction to the player's steering is not implemented.
-- The player's throttle is not detected, and a truck that does not move despite throttle (neutral, blocked) is not stopped: the throttle rises to its limit and stays.
+- Reaction to the player's steering is not implemented: how the game maps a command to its effective steering has not been measured.
+- The accelerator detection is tested in simulation only; if the game reports more effective throttle than was sent (a pedal curve, a gear change), the drive ends although you did nothing.
 - The throttle gains and limits are not tuned against a real truck.

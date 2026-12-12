@@ -37,6 +37,17 @@ pub const MAX_OFFSET_M: f32 = 12.0;
 /// Full-scale brake deceleration assumed for planned braking.
 const BRAKE_FULL_DECEL: f32 = 5.0;
 
+/// The player's pedal this far above the controller's, for this long, takes control away.
+const OVERRIDE_PEDAL: f32 = 0.25;
+const OVERRIDE_S: f32 = 0.3;
+/// Any brake this far above the controller's takes the throttle away at once.
+const BRAKING_PEDAL: f32 = 0.05;
+/// How fast the remembered own throttle falls after a release (per second), so that the game
+/// lagging behind that release is not taken for the player's foot.
+const THROTTLE_MEMORY_PER_S: f32 = 1.0;
+/// A truck under power that stays below this speed (m/s) for this long is given up.
+const NOT_MOVING_MPS: f32 = 0.5;
+const NOT_MOVING_S: f32 = 10.0;
 /// Selectable maximum acceleration while driving under power (m/s²).
 pub const MIN_MAX_ACCEL: f32 = 0.2;
 pub const MAX_MAX_ACCEL: f32 = 1.5;
@@ -123,6 +134,8 @@ pub struct Observation {
     pub throttle_effective: Option<f32>,
     pub brake_effective: Option<f32>,
     pub parking_brake: bool,
+    /// Negative in reverse.
+    pub gear: Option<i32>,
 }
 
 /// What the controller is doing while the supervisor is Active.
@@ -153,12 +166,14 @@ pub enum Stop {
     SteeringReversed,
     /// The wheels do not move although steering is commanded: the axis is not bound.
     SteeringIneffective,
-    /// The player braked harder than the controller did.
+    /// The player braked or accelerated harder than the controller did.
     DriverOverride,
     ParkingBrake,
     Reversing,
     /// The observation contained a value that is not a number.
     InvalidTelemetry,
+    /// Throttle did not get the truck moving: neutral, engine off, or blocked.
+    NotMoving,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -313,6 +328,10 @@ pub struct Pilot {
     reversed_s: f32,
     ineffective_s: f32,
     override_s: f32,
+    throttle_override_s: f32,
+    /// The controller's own throttle of the last moments.
+    recent_throttle: f32,
+    not_moving_s: f32,
     telemetry: Telemetry,
 }
 
@@ -353,7 +372,7 @@ impl Pilot {
         if o.parking_brake {
             return Err(Stop::ParkingBrake);
         }
-        if o.speed_mps < -0.3 {
+        if o.speed_mps < -0.3 || o.gear.is_some_and(|g| g < 0) {
             return Err(Stop::Reversing);
         }
         Ok(())
@@ -373,12 +392,17 @@ impl Pilot {
         self.reversed_s = 0.0;
         self.ineffective_s = 0.0;
         self.override_s = 0.0;
+        self.throttle_override_s = 0.0;
+        self.recent_throttle = 0.0;
+        self.not_moving_s = 0.0;
         self.telemetry = Telemetry::default();
     }
 
-    /// Brings the truck to a stop. An emergency overrides every other reason.
+    /// Brings the truck to a stop. An emergency overrides every other reason; the player taking
+    /// over overrides every reason but an emergency.
     pub fn request_stop(&mut self, reason: Stop) {
-        if reason == Stop::Emergency || self.stop.is_none() {
+        let takes_over = reason == Stop::DriverOverride && self.stop != Some(Stop::Emergency);
+        if reason == Stop::Emergency || takes_over || self.stop.is_none() {
             self.stop = Some(reason);
         }
     }
@@ -402,20 +426,33 @@ impl Pilot {
             return self.let_go();
         }
         let speed = o.speed_mps.max(0.0);
-        if o.speed_mps < -0.5 {
+        if o.speed_mps < -0.5 || o.gear.is_some_and(|g| g < 0) {
             self.request_stop(Stop::Reversing);
         }
-        if o.parking_brake && speed > 0.5 {
+        if o.parking_brake {
             self.request_stop(Stop::ParkingBrake);
         }
-        // Braking the player adds on top of ours.
-        if !self.observe_only && o.brake_effective.is_some_and(|b| b > self.brake + 0.25) {
-            self.override_s += DT;
-            if self.override_s >= 0.3 {
-                self.request_stop(Stop::DriverOverride);
-            }
-        } else {
-            self.override_s = 0.0;
+        // Pedal the player adds on top of ours.
+        let braking = o
+            .brake_effective
+            .is_some_and(|b| b > self.brake + BRAKING_PEDAL);
+        self.recent_throttle = self
+            .throttle
+            .max(self.recent_throttle - THROTTLE_MEMORY_PER_S * DT);
+        let observe_only = self.observe_only;
+        let held = |seconds: &mut f32, pedal: Option<f32>, ours: f32| {
+            let above = !observe_only && pedal.is_some_and(|p| p > ours + OVERRIDE_PEDAL);
+            *seconds = if above { *seconds + DT } else { 0.0 };
+            *seconds >= OVERRIDE_S
+        };
+        let brakes = held(&mut self.override_s, o.brake_effective, self.brake);
+        let accelerates = held(
+            &mut self.throttle_override_s,
+            o.throttle_effective,
+            self.recent_throttle,
+        );
+        if brakes || accelerates {
+            self.request_stop(Stop::DriverOverride);
         }
 
         let mut target = self.settings.target_mps.max(0.0);
@@ -490,6 +527,16 @@ impl Pilot {
         }
         self.path = path;
 
+        // Not judged in a dry run: there nothing is sent that could move the truck.
+        if !self.observe_only && self.stop.is_none() && target > 0.1 && speed < NOT_MOVING_MPS {
+            self.not_moving_s += DT;
+            if self.not_moving_s >= NOT_MOVING_S {
+                self.request_stop(Stop::NotMoving);
+            }
+        } else {
+            self.not_moving_s = 0.0;
+        }
+
         if phase == Phase::Cruising && speed < target - 1.0 {
             phase = Phase::Accelerating;
         }
@@ -503,6 +550,12 @@ impl Pilot {
         }
 
         self.longitudinal(speed, target);
+        if braking {
+            // No throttle against the player's brake; it rises again from zero.
+            self.throttle = 0.0;
+            self.integral = 0.0;
+            self.setpoint = None;
+        }
         let steering = self.lateral(steering_target, speed, o.wheel_angle_deg);
 
         self.telemetry = Telemetry {
@@ -526,7 +579,7 @@ impl Pilot {
 
     /// Nothing can be judged from a value that is not a number: release every pedal and
     /// centre the steering, without braking, and ask to be disarmed.
-    fn let_go(&mut self) -> ControlRequest {
+    pub(super) fn let_go(&mut self) -> ControlRequest {
         self.stop = Some(Stop::InvalidTelemetry);
         (self.throttle, self.brake, self.steering) = (0.0, 0.0, 0.0);
         self.integral = 0.0;
@@ -1064,6 +1117,146 @@ mod tests {
                 assert_eq!(p.step(&Observation::default()).throttle, 0.0);
             }
         }
+    }
+
+    /// A live drive on the straight road, moving at 3 m/s for `ticks` ticks.
+    fn under_way(ticks: usize) -> (Pilot, Observation) {
+        let mut p = straight(15.0);
+        let o = Observation {
+            speed_mps: 3.0,
+            throttle_effective: Some(0.0),
+            brake_effective: Some(0.0),
+            ..Observation::default()
+        };
+        for _ in 0..ticks {
+            p.step(&o);
+        }
+        (p, o)
+    }
+
+    #[test]
+    fn a_truck_that_does_not_move_is_given_up() {
+        let mut p = straight(15.0);
+        let o = Observation {
+            gear: Some(0),
+            ..Observation::default()
+        };
+        // Just under ten seconds: still trying, within the throttle limit.
+        for _ in 0..245 {
+            let r = p.step(&o);
+            assert!(r.throttle <= DEFAULT_THROTTLE_LIMIT && r.brake == 0.0);
+        }
+        assert_eq!(p.telemetry().stop, None);
+        let mut r = p.step(&o);
+        for _ in 0..10 {
+            r = p.step(&o);
+        }
+        assert_eq!(p.telemetry().stop, Some(Stop::NotMoving));
+        assert_eq!(r.throttle, 0.0);
+        assert!(p.wants_disarm());
+
+        // A dry run sends nothing, so it is not judged.
+        let mut p = straight(15.0);
+        p.observe_only = true;
+        for _ in 0..1000 {
+            p.step(&o);
+        }
+        assert_eq!(p.telemetry().stop, None);
+    }
+
+    #[test]
+    fn the_parking_brake_stops_the_throttle_also_at_standstill() {
+        let mut p = straight(15.0);
+        let mut o = Observation::default();
+        for _ in 0..100 {
+            p.step(&o);
+        }
+        assert!(p.telemetry().throttle > 0.2);
+        o.parking_brake = true;
+        let r = p.step(&o);
+        assert_eq!(r.throttle, 0.0);
+        assert_eq!(p.telemetry().stop, Some(Stop::ParkingBrake));
+        assert!(p.wants_disarm());
+    }
+
+    #[test]
+    fn the_players_accelerator_takes_over() {
+        let (mut p, mut o) = under_way(100);
+        // The controller's own throttle, seen back from the game, is not the player's.
+        for _ in 0..100 {
+            o.throttle_effective = Some(p.telemetry().throttle);
+            p.step(&o);
+        }
+        assert_eq!(p.telemetry().stop, None);
+        o.throttle_effective = Some(0.9);
+        for _ in 0..7 {
+            p.step(&o);
+        }
+        assert_eq!(p.telemetry().stop, None, "not on a blip");
+        let r = p.step(&o);
+        assert_eq!(p.telemetry().stop, Some(Stop::DriverOverride));
+        assert_eq!((r.throttle, r.brake, r.steering), (0.0, 0.0, Some(0.0)));
+        assert!(p.wants_disarm());
+    }
+
+    #[test]
+    fn the_games_lag_behind_a_release_is_not_the_player() {
+        let (mut p, mut o) = under_way(200);
+        let applied = p.telemetry().throttle;
+        assert!(applied > 0.2);
+        p.request_stop(Stop::Requested);
+        o.throttle_effective = Some(applied);
+        for _ in 0..3 {
+            p.step(&o);
+        }
+        o.throttle_effective = Some(0.0);
+        p.step(&o);
+        assert_eq!(p.telemetry().stop, Some(Stop::Requested));
+    }
+
+    #[test]
+    fn a_light_brake_takes_the_throttle_away_at_once() {
+        let (mut p, mut o) = under_way(100);
+        assert!(p.telemetry().throttle > 0.1);
+        o.brake_effective = Some(0.1);
+        for _ in 0..50 {
+            assert_eq!(p.step(&o).throttle, 0.0);
+        }
+        assert_eq!(p.telemetry().stop, None, "too light to take over");
+        o.brake_effective = Some(0.0);
+        assert!(p.step(&o).throttle <= THROTTLE_RISE_PER_S * DT + 1e-6);
+    }
+
+    #[test]
+    fn taking_over_releases_also_during_a_stop_but_never_ends_an_emergency_stop() {
+        for (first, expected, brake) in [
+            (Stop::Requested, Stop::DriverOverride, 0.0),
+            (Stop::Emergency, Stop::Emergency, 1.0),
+        ] {
+            let (mut p, mut o) = under_way(100);
+            p.request_stop(first);
+            for _ in 0..25 {
+                p.step(&o);
+            }
+            o.brake_effective = Some(1.0);
+            o.throttle_effective = Some(0.9);
+            let mut r = p.step(&o);
+            for _ in 0..10 {
+                r = p.step(&o);
+            }
+            assert_eq!(p.telemetry().stop, Some(expected));
+            assert_eq!((r.throttle, r.brake), (0.0, brake), "{first:?}");
+        }
+    }
+
+    #[test]
+    fn reverse_gear_is_refused_and_stops_a_drive() {
+        let (mut p, mut o) = under_way(100);
+        o.gear = Some(-1);
+        assert_eq!(p.engage_check(&o), Err(Stop::Reversing));
+        let r = p.step(&o);
+        assert_eq!(r.throttle, 0.0);
+        assert_eq!(p.telemetry().stop, Some(Stop::Reversing));
     }
 
     #[test]
