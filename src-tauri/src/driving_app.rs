@@ -1,0 +1,118 @@
+//! Tauri commands of autonomous driving. Engaging and releasing use the control commands
+//! (`control_arm`, `control_activate`, `control_disarm`); these configure the controller,
+//! select the output and request a controlled or emergency stop.
+
+use crate::control::gate::live::PipeState;
+use crate::control::status::StateCode;
+use crate::control_app::ControlSlot;
+use crate::driving::pilot::{Path, Settings, Telemetry};
+use crate::driving::{
+    Driving, DrivingState, MAX_LANE_OFFSET_M, MAX_TARGET_KMH, MIN_TARGET_KMH, driving_state,
+    request_stop,
+};
+use serde::Serialize;
+
+/// Longest route accepted, in points.
+const MAX_ROUTE_POINTS: usize = 200_000;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrivingStatus {
+    state: DrivingState,
+    live: bool,
+    pipe: &'static str,
+    messages_written: u64,
+    has_route: bool,
+    target_kmh: f32,
+    lane_offset_m: f32,
+    telemetry: Telemetry,
+}
+
+fn status_of(driving: &Driving, slot: &ControlSlot) -> DrivingStatus {
+    let control = slot.status();
+    let (has_route, settings, telemetry) = {
+        let pilot = driving.pilot();
+        (pilot.has_path(), pilot.settings(), pilot.telemetry())
+    };
+    DrivingStatus {
+        state: driving_state(&control, has_route, &telemetry),
+        live: driving.output.is_live(),
+        pipe: match driving.output.pipe() {
+            PipeState::Idle => "idle",
+            PipeState::Connected => "connected",
+            PipeState::Unavailable => "unavailable",
+            PipeState::Failed => "failed",
+        },
+        messages_written: driving.output.written(),
+        has_route,
+        target_kmh: settings.target_mps * 3.6,
+        lane_offset_m: settings.lane_offset_m,
+        telemetry,
+    }
+}
+
+#[tauri::command]
+pub fn driving_status(
+    driving: tauri::State<'_, Driving>,
+    slot: tauri::State<'_, ControlSlot>,
+) -> DrivingStatus {
+    status_of(&driving, &slot)
+}
+
+#[tauri::command]
+pub fn driving_configure(
+    driving: tauri::State<'_, Driving>,
+    target_kmh: f32,
+    lane_offset_m: f32,
+) -> Result<(), String> {
+    if !(target_kmh.is_finite() && lane_offset_m.is_finite()) {
+        return Err("values must be finite".into());
+    }
+    driving.pilot().set_settings(Settings {
+        target_mps: target_kmh.clamp(MIN_TARGET_KMH, MAX_TARGET_KMH) / 3.6,
+        lane_offset_m: lane_offset_m.clamp(-MAX_LANE_OFFSET_M, MAX_LANE_OFFSET_M),
+    });
+    Ok(())
+}
+
+/// The planned route as `[x, z]` points, or none.
+#[tauri::command]
+pub fn driving_set_route(
+    driving: tauri::State<'_, Driving>,
+    points: Option<Vec<[f32; 2]>>,
+) -> Result<(), String> {
+    let path = match points {
+        Some(p) if p.len() > MAX_ROUTE_POINTS => return Err("route too long".into()),
+        Some(p) => Some(Path::new(p).ok_or("route has no usable points")?),
+        None => None,
+    };
+    driving.pilot().set_path(path);
+    Ok(())
+}
+
+/// Selects dry run or live output. Only while control is disabled.
+#[tauri::command]
+pub fn driving_set_live(
+    driving: tauri::State<'_, Driving>,
+    slot: tauri::State<'_, ControlSlot>,
+    live: bool,
+) -> Result<(), String> {
+    if live && slot.status().state != StateCode::Disabled {
+        return Err("output can only be changed while driving is disabled".into());
+    }
+    driving.output.set_live(live);
+    Ok(())
+}
+
+/// A controlled or emergency stop. When the controller is not driving, this disarms.
+#[tauri::command]
+pub async fn driving_stop(
+    driving: tauri::State<'_, Driving>,
+    slot: tauri::State<'_, ControlSlot>,
+    emergency: bool,
+) -> Result<(), String> {
+    if !request_stop(&driving, &slot.status(), emergency) {
+        crate::control_app::control_disarm(slot).await?;
+    }
+    Ok(())
+}

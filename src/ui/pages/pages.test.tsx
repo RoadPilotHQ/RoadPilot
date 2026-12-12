@@ -33,7 +33,7 @@ describe('pages', () => {
     fireEvent.click(display.getByRole('radio', { name: 'US' }))
     expect(display.getByRole('radio', { name: 'US' })).toHaveAttribute('aria-checked', 'true')
     expect(JSON.parse(localStorage.getItem(PREFERENCES_KEY)!).units).toBe('imperial')
-    expect(region('Safety').getByText(/never transmitted/)).toBeInTheDocument()
+    expect(region('Safety').getByText(/dry run at every start/)).toBeInTheDocument()
   })
 
   it('logs link changes of the session and can clear them', async () => {
@@ -56,7 +56,7 @@ describe('pages', () => {
     go('About')
     expect(screen.getByText(/^Version \d+\.\d+\.\d+/)).toBeInTheDocument()
     const status = region('Feature status')
-    expect(status.getByText('Vehicle control').closest('li')).toHaveTextContent('Dry run only')
+    expect(status.getByText('Vehicle control').closest('li')).toHaveTextContent('Partly verified')
     expect(status.getByText('Autopilot and assistance').closest('li')).toHaveTextContent('Planned')
     expect(status.getByText('Truck on the map').closest('li')).toHaveTextContent('Partly verified')
     expect(status.getByText(/FPS-Test-01b was inconclusive/)).toBeInTheDocument()

@@ -5,6 +5,8 @@ import { App } from '@/app/App'
 import type { MapSource } from '@/backend/mapSource'
 import type { NavigationSource } from '@/backend/navigationSource'
 import type { ReportExporter } from '@/backend/reportExporter'
+import type { DrivingBridge } from '@/backend/drivingSource'
+import type { ControlSource } from '@/backend/controlSource'
 import { update } from './telemetryFixtures'
 
 /** Renders the app with a telemetry source driven by synthetic test updates. */
@@ -12,10 +14,14 @@ export function renderLiveApp({
   mapSource,
   navigationSource,
   reportExporter,
+  drivingBridge,
+  controlSource,
 }: {
   mapSource?: MapSource
   navigationSource?: NavigationSource
   reportExporter?: ReportExporter
+  drivingBridge?: DrivingBridge
+  controlSource?: ControlSource
 } = {}) {
   let handler: ((u: TelemetryUpdate) => void) | null = null
   const bridge: TelemetryBridge = {
@@ -31,6 +37,8 @@ export function renderLiveApp({
       mapSource={mapSource}
       navigationSource={navigationSource}
       reportExporter={reportExporter}
+      drivingBridge={drivingBridge}
+      controlSource={controlSource}
     />,
   )
   const send = async (overrides: Partial<TelemetryUpdate>) => {

@@ -37,7 +37,7 @@
 use super::freshness::FrameDigest;
 use super::log::{ControlLog, DecisionEvent, LogObserver};
 use super::mailbox::{self, Delivery, MailboxReceiver, MailboxSender, Received};
-use super::sender::{ControlCore, CoreConfig, RequestSource, ShutdownReport};
+use super::sender::{ControlCore, CoreConfig, GateAttachment, RequestSource, ShutdownReport};
 use super::sink::DryRunSink;
 use super::status::ControlStatus;
 use super::supervisor::{Command, Response, State};
@@ -269,16 +269,31 @@ pub fn build(
 pub fn build_with_timer(
     feed: impl FrameSource,
     source: Box<dyn RequestSource>,
+    config: CoreConfig,
+    timer: Box<dyn TickTimer>,
+    observer: Option<Arc<dyn LogObserver>>,
+) -> ControlRuntime {
+    build_gated(feed, source, config, timer, observer, None)
+}
+
+/// Like [`build_with_timer`], with the output gate attached to the core.
+pub fn build_gated(
+    feed: impl FrameSource,
+    source: Box<dyn RequestSource>,
     mut config: CoreConfig,
     timer: Box<dyn TickTimer>,
     observer: Option<Arc<dyn LogObserver>>,
+    gate: Option<GateAttachment>,
 ) -> ControlRuntime {
     config.timer = timer.kind();
     let start = now();
     let log = ControlLog::with_observer(start, observer);
     let watchdog = Watchdog::new(Heartbeat::new(start), SUPERVISOR_TIMEOUT);
     let link = watchdog.link();
-    let core = ControlCore::dry_run(config, source, log.clone(), link.clone(), start);
+    let mut core = ControlCore::dry_run(config, source, log.clone(), link.clone(), start);
+    if let Some(gate) = gate {
+        core.attach_gate(gate);
+    }
 
     let (command_tx, command_rx) = mpsc::unbounded_channel();
     let (input_tx, input_rx) = mailbox::mailbox();

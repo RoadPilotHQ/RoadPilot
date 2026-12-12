@@ -2,12 +2,12 @@
  * Control status as reported by the Rust control runtime (`src-tauri/src/control/status.rs`).
  *
  * Read-only: the UI displays these values and sends operator requests; the backend supervisor
- * decides. Dry run is the only operating mode, and a message is never reported as delivered.
+ * decides. Dry run unless live output is selected for autonomous driving.
  */
 
 export type ControlStateCode = 'disabled' | 'armed' | 'active' | 'fault'
 export type RuntimeCode = 'running' | 'stopped' | 'unavailable'
-export type ModeCode = 'dryRun'
+export type ModeCode = 'dryRun' | 'live'
 export type GameCode = 'ets2' | 'ats'
 
 export type FreshnessCode =
@@ -28,6 +28,7 @@ export type SafetyEventCode =
   | 'watchdogSilent'
   | 'senderTiming'
   | 'invalidControlRequest'
+  | 'outputGate'
 
 export interface SafetyEvent {
   code: SafetyEventCode
@@ -52,6 +53,7 @@ export type RejectionCode =
   | 'speedCapExceeded'
   | 'alreadyArmed'
   | 'notArmed'
+  | 'controller'
   | 'faultNotReset'
   | 'notInFault'
   | 'supersededByDisarm'
@@ -94,12 +96,12 @@ export interface ControlValues {
   brake: number
 }
 
-/** One encoded message. `delivery` can only be `notTransmitted`: dry run sends nothing. */
+/** One encoded message. In dry run `delivery` is always `notTransmitted`. */
 export interface EncodedMessage {
   kind: 'command' | 'disarm'
   generated: boolean
   encoded: boolean
-  delivery: 'notTransmitted'
+  delivery: 'notTransmitted' | 'handedToGate' | 'written' | 'failed'
   bytesHex: string
   requested: ControlValues | null
   bounded: ControlValues | null

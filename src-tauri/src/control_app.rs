@@ -9,15 +9,19 @@
 //! 3. the outcome says truthfully whether the log shows a disarm after the last command.
 //!
 //! The UI is never the safety authority. The commands here only queue requests for the control
-//! task; the supervisor decides. Dry-run is the only mode, and no command can change that.
+//! task; the supervisor decides. Output is a dry run unless live output was selected for
+//! autonomous driving (`driving_app`); no control command changes that.
 
+use crate::control::command::ControlLimits;
+use crate::control::gate::live::{OutputSwitch, PipePort};
+use crate::control::gate::{self, GateHandle};
 use crate::control::log::LogObserver;
 use crate::control::runtime::{self, ControlHandle, ControlRuntime, FrameSource};
-use crate::control::sender::{CoreConfig, RequestSource, ShutdownReport};
+use crate::control::sender::{CoreConfig, GateAttachment, RequestSource, ShutdownReport};
 use crate::control::status::{
-    self, CommandCode, ControlStatus, LogEntryDto, RejectionDto, RuntimeCode, StateCode,
+    self, CommandCode, ControlStatus, LogEntryDto, ModeCode, RejectionDto, RuntimeCode, StateCode,
 };
-use crate::control::supervisor::Command;
+use crate::control::supervisor::{Command, SupervisorConfig};
 use crate::control::timer::{PreciseTimer, TickTimer, TokioTimer};
 use crate::platform;
 use serde::Serialize;
@@ -39,7 +43,7 @@ pub const STATUS_INTERVAL: Duration = Duration::from_millis(200);
 pub const DEFAULT_LOG_LIMIT: usize = 50;
 
 /// Every control command the application registers (checked against the registration by the IPC
-/// tests). There is deliberately none that selects an operating mode or enables transmission.
+/// tests). None of them selects an operating mode or enables transmission.
 #[cfg(test)]
 pub const CONTROL_COMMANDS: [&str; 6] = [
     "control_status",
@@ -82,6 +86,7 @@ struct ControlThread {
     report: oneshot::Receiver<ShutdownReport>,
     /// Cancels the sender task; dropping the control core then encodes any owed disarm.
     abort: Option<oneshot::Sender<()>>,
+    gate: GateHandle,
 }
 
 struct Running {
@@ -101,9 +106,24 @@ enum Slot {
     },
 }
 
+/// The control envelope of the application: the speed cap and the input limits the supervisor
+/// and the generator enforce, whatever the controller asks for.
+fn driving_config() -> CoreConfig {
+    CoreConfig {
+        supervisor: SupervisorConfig::new(SPEED_CAP_MPS).unwrap_or_default(),
+        limits: ControlLimits::new(0.5, 0.6, 1.0, 0.8).unwrap_or_default(),
+        ..CoreConfig::default()
+    }
+}
+
+/// 50 km/h.
+pub const SPEED_CAP_MPS: f32 = 14.0;
+
 /// Holds the application's single control runtime.
 pub struct ControlSlot {
     inner: Mutex<Slot>,
+    /// Dry run unless selected otherwise while the application runs.
+    output: Arc<OutputSwitch>,
 }
 
 impl Default for ControlSlot {
@@ -140,6 +160,15 @@ impl ControlSlot {
     pub fn new() -> Self {
         Self {
             inner: Mutex::new(Slot::Empty),
+            output: Arc::default(),
+        }
+    }
+
+    /// A slot whose live output the given switch selects.
+    pub fn with_output(output: Arc<OutputSwitch>) -> Self {
+        Self {
+            output,
+            ..Self::new()
         }
     }
 
@@ -174,7 +203,7 @@ impl ControlSlot {
             return Err(StartError::AlreadyStarted);
         }
         let (control, (handle, relay_task, watchdog_task, elevated)) =
-            start_control_thread(feed, source, observer)?;
+            start_control_thread(feed, source, observer, self.output.clone())?;
         // The relay and the watchdog stay on the shared runtime; the watchdog is independent of
         // the thread it watches. The relay ends by itself at shutdown.
         drop(async_runtime::spawn(relay_task));
@@ -185,6 +214,7 @@ impl ControlSlot {
                 handle.clone(),
                 emit,
                 elevated,
+                self.output.clone(),
             )));
         }
         *slot = Slot::Running(Running {
@@ -209,6 +239,9 @@ impl ControlSlot {
             Slot::Empty => ControlStatus::unavailable(),
             Slot::Running(r) => {
                 let mut status = r.handle.status();
+                if self.output.is_live() {
+                    status.mode = ModeCode::Live;
+                }
                 status.timing.elevated_priority = r.elevated;
                 if r.control.thread.is_finished() {
                     status.runtime = RuntimeCode::Stopped;
@@ -297,6 +330,9 @@ impl ControlSlot {
             thread,
             mut report,
             mut abort,
+            // Stopped when dropped at the end of this function, after control; its last step
+            // writes an owed disarm.
+            gate: _gate,
         } = control;
         let log = handle.log();
         let already_finished = thread.is_finished();
@@ -353,10 +389,28 @@ fn start_control_thread(
     feed: impl FrameSource,
     source: Box<dyn RequestSource>,
     observer: Option<Arc<dyn LogObserver>>,
+    output: Arc<OutputSwitch>,
 ) -> Result<(ControlThread, Started), StartError> {
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Started>();
     let (report_tx, report) = oneshot::channel();
     let (abort, abort_rx) = oneshot::channel::<()>();
+    // The only writer to the input plugin, on its own thread. It writes nothing while live
+    // output is not selected.
+    let parts = gate::gate(Instant::now());
+    let switch = output.clone();
+    let gate = parts
+        .runner
+        .spawn(
+            PipePort::new(output),
+            platform::raise_current_thread_priority,
+        )
+        .map_err(|_| StartError::ThreadUnavailable)?;
+    let attachment = GateAttachment {
+        opener: parts.opener,
+        writer: parts.writer,
+        link: parts.link,
+        output: switch,
+    };
     let thread = std::thread::Builder::new()
         .name("roadpilot-control".into())
         .spawn(move || {
@@ -379,7 +433,14 @@ fn start_control_thread(
                 sender_task,
                 relay_task,
                 watchdog_task,
-            } = runtime::build_with_timer(feed, source, CoreConfig::default(), timer, observer);
+            } = runtime::build_gated(
+                feed,
+                source,
+                driving_config(),
+                timer,
+                observer,
+                Some(attachment),
+            );
             let elevated = loop_elevated && timer_elevated;
             if ready_tx
                 .send((handle, relay_task, watchdog_task, elevated))
@@ -409,6 +470,7 @@ fn start_control_thread(
             thread,
             report,
             abort: Some(abort),
+            gate,
         },
         started,
     ))
@@ -417,7 +479,12 @@ fn start_control_thread(
 /// Sends the status at a fixed rate, independently of the control loop, so a stalled loop
 /// shows up as a growing `loopSilentMs` rather than as silence. Sends a final status marked
 /// stopped once the control task has ended.
-async fn emit_status(handle: ControlHandle, emit: StatusEmitter, elevated: bool) {
+async fn emit_status(
+    handle: ControlHandle,
+    emit: StatusEmitter,
+    elevated: bool,
+    output: Arc<OutputSwitch>,
+) {
     let mut ticker = tokio::time::interval(STATUS_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -425,6 +492,9 @@ async fn emit_status(handle: ControlHandle, emit: StatusEmitter, elevated: bool)
         let stopped = handle.is_stopped();
         let mut status = handle.status();
         status.timing.elevated_priority = elevated;
+        if output.is_live() {
+            status.mode = ModeCode::Live;
+        }
         if stopped {
             status.runtime = RuntimeCode::Stopped;
         }

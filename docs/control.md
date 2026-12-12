@@ -1,13 +1,14 @@
 # Control pipeline (dry run)
 
-This page describes the control foundation built in Phase 4.4: how RoadPilot turns telemetry into supervised, bounded control commands, and why none of them reaches the game yet.
+This page describes the supervised control pipeline built in Phase 4.4 and its rules. [autonomous-driving.md](autonomous-driving.md) describes the driving controller that now uses it.
 
 ## Current status
 
-- **Dry run is the only operating mode.** Commands are generated, bounded and encoded in the exact byte format of the input plugin, then logged and discarded. The input plugin's pipe (`roadpilot-input-v1`) is never opened. There is no setting, preference, configuration flag or command that enables transmission; enabling it requires a separate, explicitly authorized development phase.
-- **Schema 2 live telemetry is not yet verified in gameplay.** Only the schema 1 plugin (speed, RPM, gear) has been live-tested, in ATS. All control behaviour below is verified by automated tests with simulated frames.
+- **Dry run unless live output is selected.** Every application start is a dry run. When the user selects live output on the Driving page, the output gate (now integrated) writes the commands to the input plugin's pipe (`roadpilot-input-v1`) through `control/gate/live.rs`, the only code that can.
+- **Nothing has been verified in gameplay.** Only the schema 1 telemetry plugin (speed, RPM, gear) has been live-tested, in ATS. All control behaviour is verified by automated tests with simulated frames.
 - **The input plugin has not been tested in-game.** Whether ATS or ETS2 accept its axes, the steering sign and range, and the interaction with manual controls are unverified.
-- **No autonomous steering or speed controller is connected to this pipeline.** The offline calculation in [driving-control.md](driving-control.md) is separate from it. The pipeline asks a request source for values; the only source in the application is a neutral one (no steering, no throttle, no brake).
+- **The application's envelope** is wider than the pipeline defaults listed under Safety rules: speed cap 14 m/s, steering 0.5 (rate 0.8/s), throttle 0.6.
+- Sections below that call the gate "not integrated" or the dry-run sink the only destination describe the state before this integration; the sink remains and records what was encoded.
 
 ## Data flow
 

@@ -1,0 +1,212 @@
+import { useState } from 'react'
+import type { DrivingStateCode } from '@/domain/autonomy'
+import { useControl } from '@/state/ControlProvider'
+import { useDashboard } from '@/state/DashboardProvider'
+import { useDriving } from '@/state/DrivingProvider'
+import { useNavigation } from '@/state/NavigationProvider'
+import { Card } from '../components/controls'
+import { useVehicleFormat } from '../vehicle/format'
+import { replyText } from '../dashboard/controlText'
+
+/** Which of the states the user must be able to tell apart this one belongs to. */
+function tone(state: DrivingStateCode): 'observing' | 'ready' | 'driving' | 'stopping' | 'alarm' {
+  switch (state) {
+    case 'disabled':
+      return 'observing'
+    case 'ready':
+    case 'initializing':
+      return 'ready'
+    case 'stopping':
+      return 'stopping'
+    case 'emergencyStop':
+    case 'error':
+      return 'alarm'
+    default:
+      return 'driving'
+  }
+}
+
+/**
+ * Autonomous driving: state, what the controller does, and the controls. Live output is off
+ * until the user selects it, and driving starts only with the Start button.
+ */
+export function AutonomyCard() {
+  const f = useVehicleFormat()
+  const { snapshot } = useDashboard()
+  const { snapshot: control, request } = useControl()
+  const { status, available, error, configure, setLive, stop } = useDriving()
+  const { guidance, position } = useNavigation()
+  const [understood, setUnderstood] = useState(false)
+
+  const controlState = control.status?.state ?? 'disabled'
+  const state: DrivingStateCode = status?.state ?? 'disabled'
+  const t = status?.telemetry
+  const engaged = controlState === 'armed' || controlState === 'active'
+  const safety = control.status?.lastSafetyEvent
+
+  const start = async () => {
+    const armed = controlState === 'armed' ? null : await request('arm')
+    if (armed === null || armed.outcome === 'accepted') await request('activate')
+  }
+  const percent = (v: number | undefined) => `${f.number(Math.round((v ?? 0) * 100))} %`
+
+  return (
+    <Card label={f.t('autonomy.title')} className={`autonomy autonomy-${tone(state)}`}>
+      <div className="control-preview-head">
+        <h2 className="card-title">{f.t('autonomy.title')}</h2>
+        <span className="tag">{f.t(status?.live ? 'autonomy.live' : 'autonomy.dryRun')}</span>
+      </div>
+      <p role="status" className="autonomy-state">
+        {f.t(`autonomy.state.${state}`)}
+      </p>
+      <p className="note">{f.t('autonomy.unverified')}</p>
+
+      <div className="vehicle-actions">
+        <button
+          type="button"
+          className="control-button autonomy-emergency"
+          disabled={!available}
+          onClick={() => stop(true)}
+        >
+          {f.t('autonomy.emergency')}
+        </button>
+        <button
+          type="button"
+          className="control-button"
+          disabled={
+            !available || !status?.hasRoute || !['disabled', 'armed'].includes(controlState)
+          }
+          onClick={() => void start()}
+        >
+          {f.t('autonomy.start')}
+        </button>
+        <button
+          type="button"
+          className="control-button"
+          disabled={!available || controlState !== 'active'}
+          onClick={() => stop(false)}
+        >
+          {f.t('autonomy.stop')}
+        </button>
+        <button type="button" className="control-button" onClick={() => void request('disarm')}>
+          {f.t('autonomy.release')}
+        </button>
+        {controlState === 'fault' ? (
+          <button
+            type="button"
+            className="control-button"
+            onClick={() => void request('resetFault')}
+          >
+            {f.t('control.action.resetFault')}
+          </button>
+        ) : null}
+      </div>
+
+      {!available ? <p className="nav-hint">{f.t('autonomy.desktopOnly')}</p> : null}
+      {status && !status.hasRoute ? <p className="nav-hint">{f.t('autonomy.noRoute')}</p> : null}
+      {position && position.alignment === 'unverified' ? (
+        <p className="nav-hint">{f.t('autonomy.alignment')}</p>
+      ) : null}
+      {status?.live && (status.pipe === 'unavailable' || status.pipe === 'failed') ? (
+        <p className="vehicle-param-error" role="alert">
+          {f.t('autonomy.pipe')}
+        </p>
+      ) : null}
+      {t?.stop ? <p className="nav-hint">{f.t(`autonomy.stopReason.${t.stop}`)}</p> : null}
+      {control.lastReply && control.lastReply.outcome !== 'accepted' ? (
+        <p className="nav-hint">{replyText(f.t, control.lastReply)}</p>
+      ) : null}
+      {controlState === 'fault' && safety ? (
+        <p className="vehicle-param-error" role="alert">
+          {f.t('autonomy.fault', { event: f.t(`control.event.${safety.code}`) })}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="vehicle-param-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      <dl className="autonomy-figures">
+        <dt>{f.t('autonomy.telemetry')}</dt>
+        <dd>{f.t(`autonomy.connection.${snapshot.connection === 'connected' ? 'on' : 'off'}`)}</dd>
+        <dt>{f.t('autonomy.controller')}</dt>
+        <dd>{f.t(`control.state.${controlState}`)}</dd>
+        <dt>{f.t('autonomy.speed')}</dt>
+        <dd>
+          {snapshot.vehicle?.speedKmh == null
+            ? '–'
+            : `${f.number(Math.round(snapshot.vehicle.speedKmh))} km/h`}
+        </dd>
+        <dt>{f.t('autonomy.target')}</dt>
+        <dd>
+          {controlState === 'active' && t ? `${f.number(Math.round(t.targetMps * 3.6))} km/h` : '–'}
+        </dd>
+        <dt>{f.t('autonomy.steering')}</dt>
+        <dd>{controlState === 'active' ? percent(t?.steering) : '–'}</dd>
+        <dt>{f.t('autonomy.throttle')}</dt>
+        <dd>{controlState === 'active' ? percent(t?.throttle) : '–'}</dd>
+        <dt>{f.t('autonomy.brake')}</dt>
+        <dd>{controlState === 'active' ? percent(t?.brake) : '–'}</dd>
+        <dt>{f.t('autonomy.progress')}</dt>
+        <dd>
+          {controlState === 'active' && t && t.lengthM > 0
+            ? `${percent(t.alongM / t.lengthM)} · ${f.number(Math.round(t.offsetM * 10) / 10)} m`
+            : '–'}
+        </dd>
+        <dt>{f.t('autonomy.maneuver')}</dt>
+        <dd>
+          {guidance?.next
+            ? `${f.t(`nav.maneuver.${guidance.next.maneuver.kind}`)} · ${f.number(Math.round(guidance.next.distanceM))} m`
+            : '–'}
+        </dd>
+      </dl>
+
+      <label className="autonomy-setting">
+        {f.t('autonomy.targetSetting', { value: f.number(status?.targetKmh ?? 15) })}
+        <input
+          type="range"
+          min={5}
+          max={40}
+          step={5}
+          disabled={!status}
+          value={Math.round(status?.targetKmh ?? 15)}
+          onChange={(e) => configure(Number(e.target.value), status?.laneOffsetM ?? 2.5)}
+        />
+      </label>
+      <label className="autonomy-setting">
+        {f.t('autonomy.offsetSetting', { value: f.number(status?.laneOffsetM ?? 2.5) })}
+        <input
+          type="range"
+          min={-6}
+          max={6}
+          step={0.5}
+          disabled={!status}
+          value={status?.laneOffsetM ?? 2.5}
+          onChange={(e) => configure(status?.targetKmh ?? 15, Number(e.target.value))}
+        />
+      </label>
+
+      <label className="validation-confirm">
+        <input
+          type="checkbox"
+          checked={understood}
+          disabled={status?.live}
+          onChange={(e) => setUnderstood(e.target.checked)}
+        />
+        {f.t('autonomy.understood')}
+      </label>
+      <button
+        type="button"
+        className="control-button"
+        disabled={!status || engaged || controlState === 'fault' || (!status.live && !understood)}
+        onClick={() => {
+          setLive(!status?.live)
+          setUnderstood(false)
+        }}
+      >
+        {f.t(status?.live ? 'autonomy.toDryRun' : 'autonomy.toLive')}
+      </button>
+    </Card>
+  )
+}

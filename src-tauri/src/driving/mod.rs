@@ -1,0 +1,291 @@
+//! Autonomous driving: the controller ([`pilot`]) and the handle the application and the
+//! control loop share. Commands leave it only through the supervised pipeline of
+//! [`crate::control`].
+
+pub mod pilot;
+
+use crate::control::command::ControlRequest;
+use crate::control::gate::live::OutputSwitch;
+use crate::control::sender::RequestSource;
+use crate::control::status::{ControlStatus, FreshnessCode, StateCode};
+use crate::control::vehicle::VehicleState;
+use pilot::{Observation, Phase, Pilot, Stop, Telemetry};
+use serde::Serialize;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+
+/// Target speeds that can be selected (km/h). The upper end stays below the control speed cap
+/// of the application.
+pub const MIN_TARGET_KMH: f32 = 5.0;
+pub const MAX_TARGET_KMH: f32 = 40.0;
+pub const MAX_LANE_OFFSET_M: f32 = 6.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DrivingState {
+    Disabled,
+    Initializing,
+    Ready,
+    Accelerating,
+    Cruising,
+    ApproachingCurve,
+    Turning,
+    ApproachingStop,
+    Stopping,
+    EmergencyStop,
+    Error,
+}
+
+/// The driving state from the supervisor's state and the controller's.
+pub fn driving_state(control: &ControlStatus, has_route: bool, t: &Telemetry) -> DrivingState {
+    match control.state {
+        StateCode::Disabled => {
+            if has_route && control.telemetry.freshness == FreshnessCode::Fresh {
+                DrivingState::Ready
+            } else {
+                DrivingState::Disabled
+            }
+        }
+        StateCode::Armed => DrivingState::Initializing,
+        StateCode::Fault => DrivingState::Error,
+        StateCode::Active => match t.phase {
+            Phase::Accelerating => DrivingState::Accelerating,
+            Phase::Cruising => DrivingState::Cruising,
+            Phase::ApproachingCurve => DrivingState::ApproachingCurve,
+            Phase::Turning => DrivingState::Turning,
+            Phase::ApproachingStop => DrivingState::ApproachingStop,
+            Phase::Stopping => DrivingState::Stopping,
+            Phase::EmergencyStop => DrivingState::EmergencyStop,
+        },
+    }
+}
+
+fn observation(state: &VehicleState) -> Observation {
+    Observation {
+        x: state.placement.x as f32,
+        z: state.placement.z as f32,
+        heading_deg: state.placement.heading * 360.0,
+        speed_mps: state.speed_mps,
+        wheel_angle_deg: state.wheel_steering_rot.map(|r| r * 360.0),
+        throttle_effective: state.throttle_effective,
+        brake_effective: state.brake_effective,
+        parking_brake: state.parking_brake == Some(true),
+    }
+}
+
+/// Shared by the application commands and the control loop.
+#[derive(Clone, Default)]
+pub struct Driving {
+    pilot: Arc<Mutex<Pilot>>,
+    pub output: Arc<OutputSwitch>,
+}
+
+impl Driving {
+    pub fn pilot(&self) -> MutexGuard<'_, Pilot> {
+        self.pilot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The controller as the control loop uses it.
+    pub fn source(&self) -> Box<dyn RequestSource> {
+        Box::new(Source {
+            driving: self.clone(),
+            last: ControlRequest {
+                steering: None,
+                throttle: 0.0,
+                brake: 0.0,
+            },
+            done: false,
+        })
+    }
+}
+
+struct Source {
+    driving: Driving,
+    last: ControlRequest,
+    done: bool,
+}
+
+impl RequestSource for Source {
+    fn next_request(&mut self, state: &VehicleState) -> ControlRequest {
+        // The loop never waits: while an application command holds the controller, the
+        // previous request stands for one tick.
+        let mut pilot = match self.driving.pilot.try_lock() {
+            Ok(pilot) => pilot,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) => return self.last,
+        };
+        self.last = pilot.step(&observation(state));
+        self.done = pilot.wants_disarm();
+        self.last
+    }
+
+    fn may_activate(&mut self, state: &VehicleState) -> bool {
+        self.driving
+            .pilot()
+            .engage_check(&observation(state))
+            .is_ok()
+    }
+
+    fn activated(&mut self) {
+        let observe_only = !self.driving.output.is_live();
+        let mut pilot = self.driving.pilot();
+        pilot.reset();
+        pilot.observe_only = observe_only;
+        self.done = false;
+    }
+
+    fn wants_disarm(&self) -> bool {
+        self.done
+    }
+}
+
+/// Stops driving. `true` if the controller brings the truck to a stop itself; `false` if the
+/// caller has to disarm because it is not driving.
+pub fn request_stop(driving: &Driving, control: &ControlStatus, emergency: bool) -> bool {
+    if control.state != StateCode::Active {
+        return false;
+    }
+    driving.pilot().request_stop(if emergency {
+        Stop::Emergency
+    } else {
+        Stop::Requested
+    });
+    true
+}
+
+/// The controller behind the real supervisor, generator and output gate, with simulated frames.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::gate::live::PipePort;
+    use crate::control::gate::{self, GateDriver};
+    use crate::control::log::ControlLog;
+    use crate::control::sender::{ControlCore, CoreConfig, GateAttachment};
+    use crate::control::sink::DryRunSink;
+    use crate::control::supervisor::{Command, State};
+    use crate::control::vehicle::test_support::{RECEIVED_QPC, slow_frame};
+    use crate::control::watchdog::{Heartbeat, SUPERVISOR_TIMEOUT, Watchdog};
+    use roadpilot_telemetry_client::ReceivedTelemetryFrame;
+    use std::time::{Duration, Instant};
+
+    struct Rig {
+        core: ControlCore<DryRunSink>,
+        gate: GateDriver<PipePort>,
+        driving: Driving,
+        watchdog: Watchdog,
+        t0: Instant,
+        ms: u64,
+        seq: u64,
+    }
+
+    impl Rig {
+        /// A truck at 3 m/s at (100, -50) heading west (a quarter turn), on a westward route.
+        fn new() -> Self {
+            let driving = Driving::default();
+            driving.pilot().set_settings(pilot::Settings {
+                target_mps: 4.0,
+                lane_offset_m: 0.0,
+            });
+            driving
+                .pilot()
+                .set_path(pilot::Path::new([[110.0, -50.0], [-300.0, -50.0]]));
+            let t0 = Instant::now();
+            let watchdog = Watchdog::new(Heartbeat::new(t0), SUPERVISOR_TIMEOUT);
+            let mut core = ControlCore::dry_run(
+                CoreConfig::default(),
+                driving.source(),
+                ControlLog::with_observer(t0, None),
+                watchdog.link(),
+                t0,
+            );
+            let parts = gate::gate(t0);
+            core.attach_gate(GateAttachment {
+                opener: parts.opener,
+                writer: parts.writer,
+                link: parts.link,
+                output: driving.output.clone(),
+            });
+            // Never the real pipe: a running game must not be reachable from a test.
+            let port = PipePort::at(driving.output.clone(), r"\\.\pipe\roadpilot-test-absent");
+            Self {
+                core,
+                gate: parts.runner.drive(port),
+                driving,
+                watchdog,
+                t0,
+                ms: 0,
+                seq: 0,
+            }
+        }
+
+        fn now(&self) -> Instant {
+            self.t0 + Duration::from_millis(self.ms)
+        }
+
+        fn run(&mut self, millis: u64) {
+            for _ in 0..millis / 4 {
+                self.ms += 4;
+                let now = self.now();
+                if self.ms.is_multiple_of(20) {
+                    self.watchdog.liveness().beat(now);
+                }
+                if self.ms.is_multiple_of(16) {
+                    self.seq += 1;
+                    let received = ReceivedTelemetryFrame {
+                        frame: slow_frame(7, self.seq, self.ms * 1_000),
+                        dropped_fields: Vec::new(),
+                        received_at: now,
+                        received_qpc: RECEIVED_QPC,
+                    };
+                    self.core.on_frame(&received, now);
+                }
+                if self.ms.is_multiple_of(40) {
+                    self.core.tick(now);
+                }
+                self.gate.step(now);
+            }
+        }
+
+        fn command(&mut self, command: Command) -> bool {
+            let now = self.now();
+            self.core.check_external_safety(now);
+            self.core.on_command(command, now).result.is_ok()
+        }
+    }
+
+    #[test]
+    fn a_dry_run_drive_passes_through_the_gate_and_is_disarmed_through_it() {
+        let mut rig = Rig::new();
+        rig.run(200);
+        assert!(rig.command(Command::Arm));
+        assert!(rig.command(Command::Activate));
+        rig.run(400);
+        assert_eq!(rig.core.state(), State::Active);
+        assert!(rig.driving.pilot().telemetry().length_m > 0.0);
+        assert!(rig.command(Command::Disarm));
+        rig.run(40);
+        assert_eq!(rig.core.state(), State::Disabled);
+        assert_eq!(rig.driving.output.written(), 0);
+    }
+
+    #[test]
+    fn live_output_without_the_input_plugin_faults_at_once() {
+        let mut rig = Rig::new();
+        rig.driving.output.set_live(true);
+        rig.run(200);
+        assert!(rig.command(Command::Arm));
+        assert!(rig.command(Command::Activate));
+        rig.run(120);
+        assert_eq!(rig.core.state(), State::Fault);
+        assert_eq!(rig.driving.output.written(), 0);
+    }
+
+    #[test]
+    fn activation_is_refused_without_a_route_to_take_over() {
+        let mut rig = Rig::new();
+        rig.driving.pilot().set_path(None);
+        rig.run(200);
+        assert!(rig.command(Command::Arm));
+        assert!(!rig.command(Command::Activate));
+        assert_eq!(rig.core.state(), State::Armed);
+    }
+}

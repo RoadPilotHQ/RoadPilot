@@ -1,9 +1,8 @@
 //! Foundation for autonomous driving control (Phase 4.4).
 //!
-//! **Dry-run only.** Nothing in this module sends input to the game. Commands are encoded and
-//! logged, then discarded by the dry-run sink; the input plugin's pipe is never opened. Live
-//! transmission requires a separate, explicit authorization in a future phase and is not
-//! selectable by any preference or configuration. See [`sink`].
+//! **Dry run unless live output is explicitly selected.** Commands are encoded and logged; only
+//! the output gate's pipe port (`gate::live`) can write them to the input plugin, and it is
+//! off at every application start.
 //!
 //! Read side:
 //!
@@ -67,7 +66,8 @@ pub mod watchdog;
 /// network. It scans the code (not the comments) of every control source file.
 #[cfg(test)]
 mod dry_run_proof {
-    /// Every module of this directory. The test below keeps this list complete.
+    /// Every module of this directory. The test below keeps this list complete. The one
+    /// exception is `gate/live.rs`, the port that writes to the input plugin.
     const SOURCES: &[(&str, &str)] = &[
         ("command", include_str!("command.rs")),
         ("freshness", include_str!("freshness.rs")),
@@ -174,7 +174,7 @@ mod dry_run_proof {
         // is integrated (4.6.4d step 2) no source but the gate's own may name it; the
         // application files are scanned too.
         let needle = ["Gate", "Opener"].concat();
-        let allowed = ["gate"];
+        let allowed = ["gate", "sender"];
         let application = [
             ("../control_app", include_str!("../control_app.rs")),
             ("../lib", include_str!("../lib.rs")),

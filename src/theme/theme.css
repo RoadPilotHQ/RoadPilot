@@ -1931,3 +1931,57 @@ button:focus-visible {
 .validation-path {
   overflow-wrap: anywhere;
 }
+
+/* Autonomous driving */
+.autonomy {
+  border-left: 6px solid var(--border);
+}
+
+.autonomy-ready {
+  border-left-color: var(--green);
+}
+
+.autonomy-driving {
+  border-color: var(--green);
+  border-width: 2px 2px 2px 6px;
+  border-style: solid;
+}
+
+.autonomy-stopping {
+  border: 2px solid var(--amber);
+  border-left-width: 6px;
+}
+
+.autonomy-alarm {
+  border: 3px solid #c62828;
+  border-left-width: 6px;
+}
+
+.autonomy-state {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.autonomy .control-button.autonomy-emergency {
+  background: #c62828;
+  border-color: #c62828;
+  color: #fff;
+  font-weight: 700;
+}
+
+.autonomy-figures {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+}
+
+.autonomy-figures dd {
+  margin: 0;
+  text-align: right;
+}
+
+.autonomy-setting {
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+}

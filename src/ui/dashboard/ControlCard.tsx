@@ -45,7 +45,7 @@ export function ControlCard() {
         >
           {stateText}
         </span>
-        <span className="tag control-mode">{t('control.mode.dryRun')}</span>
+        <span className="tag control-mode">{t(`control.mode.${status?.mode ?? 'dryRun'}`)}</span>
       </div>
 
       <div className="control-actions" role="group" aria-label={t('control.actions')}>
@@ -102,7 +102,9 @@ export function ControlCard() {
         </p>
       )}
 
-      <p className="note">{t('control.dryRunNote')}</p>
+      <p className="note">
+        {t(status?.mode === 'live' ? 'control.liveNote' : 'control.dryRunNote')}
+      </p>
     </section>
   )
 }

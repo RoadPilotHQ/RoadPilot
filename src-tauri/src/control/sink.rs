@@ -26,6 +26,8 @@ pub enum OperatingMode {
     /// Messages are encoded, logged and discarded. Nothing is sent to the game.
     #[default]
     DryRun,
+    /// Live output is selected: the output gate writes commands to the input plugin.
+    Live,
 }
 
 /// What happened to a message handed to a sink.
@@ -33,6 +35,12 @@ pub enum OperatingMode {
 pub enum Delivery {
     /// The message was encoded but not transmitted anywhere.
     NotTransmitted,
+    /// Handed to the output gate, which writes it while live output is selected.
+    HandedToGate,
+    /// Accepted by the input plugin's pipe.
+    Written,
+    /// Live output is selected but the message could not be written.
+    Failed,
 }
 
 mod sealed {
@@ -71,7 +79,7 @@ mod tests {
         assert_eq!(DryRunSink.mode(), OperatingMode::DryRun);
         // Exhaustive without a wildcard: adding a mode breaks this test until reviewed.
         match OperatingMode::default() {
-            OperatingMode::DryRun => {}
+            OperatingMode::DryRun | OperatingMode::Live => {}
         }
     }
 
@@ -84,6 +92,7 @@ mod tests {
             // Exhaustive without a wildcard: a future `Delivered` variant must be handled.
             match delivery {
                 Delivery::NotTransmitted => {}
+                Delivery::HandedToGate | Delivery::Written | Delivery::Failed => unreachable!(),
             }
         }
     }

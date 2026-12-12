@@ -1,0 +1,175 @@
+//! The only code that writes to the input plugin. It is a port of the output gate, so only the
+//! gate thread can reach it, and it stays closed until live output is selected.
+
+use super::super::protocol::MESSAGE_LEN;
+use super::super::sink::{Delivery, OperatingMode};
+use super::{OutputPort, sealed};
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::SeqCst};
+
+/// The input plugin's pipe (RoadPilot-SDK, docs/PROTOCOL.md).
+const PIPE: &str = r"\\.\pipe\roadpilot-input-v1";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PipeState {
+    /// Nothing has been opened.
+    Idle,
+    Connected,
+    /// The pipe could not be opened: game or input plugin not running, or another client.
+    Unavailable,
+    /// A write failed.
+    Failed,
+}
+
+/// Selects live output and reports what the port did. Live output is **off** at every start.
+#[derive(Debug, Default)]
+pub struct OutputSwitch {
+    live: AtomicBool,
+    state: AtomicU8,
+    written: AtomicU64,
+}
+
+impl OutputSwitch {
+    pub fn is_live(&self) -> bool {
+        self.live.load(SeqCst)
+    }
+
+    /// Callers change this only while control is disabled.
+    pub fn set_live(&self, live: bool) {
+        self.state.store(PipeState::Idle as u8, SeqCst);
+        self.live.store(live, SeqCst);
+    }
+
+    pub fn pipe(&self) -> PipeState {
+        match self.state.load(SeqCst) {
+            1 => PipeState::Connected,
+            2 => PipeState::Unavailable,
+            3 => PipeState::Failed,
+            _ => PipeState::Idle,
+        }
+    }
+
+    /// Messages the plugin's pipe accepted.
+    pub fn written(&self) -> u64 {
+        self.written.load(SeqCst)
+    }
+
+    fn report(&self, state: PipeState) {
+        self.state.store(state as u8, SeqCst);
+    }
+}
+
+/// Writes one message per call while live output is selected; otherwise discards. Closing the
+/// handle releases all axes in the plugin.
+#[derive(Debug)]
+pub struct PipePort {
+    switch: Arc<OutputSwitch>,
+    path: &'static str,
+    pipe: Option<File>,
+}
+
+impl PipePort {
+    pub fn new(switch: Arc<OutputSwitch>) -> Self {
+        Self::at(switch, PIPE)
+    }
+
+    pub(crate) fn at(switch: Arc<OutputSwitch>, path: &'static str) -> Self {
+        Self {
+            switch,
+            path,
+            pipe: None,
+        }
+    }
+}
+
+impl sealed::Sealed for PipePort {}
+
+impl OutputPort for PipePort {
+    fn mode(&self) -> OperatingMode {
+        if self.switch.is_live() {
+            OperatingMode::Live
+        } else {
+            OperatingMode::DryRun
+        }
+    }
+
+    fn write(&mut self, message: &[u8; MESSAGE_LEN]) -> Delivery {
+        if !self.switch.is_live() {
+            self.pipe = None;
+            return Delivery::NotTransmitted;
+        }
+        if self.pipe.is_none() {
+            match OpenOptions::new().write(true).open(self.path) {
+                Ok(pipe) => self.pipe = Some(pipe),
+                Err(_) => {
+                    self.switch.report(PipeState::Unavailable);
+                    return Delivery::Failed;
+                }
+            }
+        }
+        // One write is one message for the message-mode pipe.
+        let written = self.pipe.as_mut().map(|p| p.write(message));
+        match written {
+            Some(Ok(n)) if n == message.len() => {
+                self.switch.report(PipeState::Connected);
+                self.switch.written.fetch_add(1, SeqCst);
+                Delivery::Written
+            }
+            _ => {
+                self.pipe = None;
+                self.switch.report(PipeState::Failed);
+                Delivery::Failed
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_opened_unless_live_output_is_selected() {
+        let switch = Arc::new(OutputSwitch::default());
+        let mut port = PipePort::at(switch.clone(), r"\\.\pipe\roadpilot-test-absent");
+        assert_eq!(port.mode(), OperatingMode::DryRun);
+        assert_eq!(port.write(&[0; MESSAGE_LEN]), Delivery::NotTransmitted);
+        assert_eq!(switch.pipe(), PipeState::Idle);
+        switch.set_live(true);
+        assert_eq!(port.write(&[0; MESSAGE_LEN]), Delivery::Failed);
+        assert_eq!(switch.pipe(), PipeState::Unavailable);
+        assert_eq!(switch.written(), 0);
+    }
+
+    /// Against a pipe server like the plugin's: inbound, message mode.
+    #[tokio::test(flavor = "current_thread")]
+    async fn each_write_arrives_as_one_message_and_leaving_live_closes_the_pipe() {
+        use tokio::io::AsyncReadExt;
+        use tokio::net::windows::named_pipe::{PipeMode, ServerOptions};
+        const NAME: &str = r"\\.\pipe\roadpilot-test-live-output";
+        let mut server = ServerOptions::new()
+            .pipe_mode(PipeMode::Message)
+            .access_outbound(false)
+            .create(NAME)
+            .unwrap();
+        let switch = Arc::new(OutputSwitch::default());
+        switch.set_live(true);
+        let mut port = PipePort::at(switch.clone(), NAME);
+        let first = [1_u8; MESSAGE_LEN];
+        let second = [2_u8; MESSAGE_LEN];
+        assert_eq!(port.write(&first), Delivery::Written);
+        assert_eq!(port.write(&second), Delivery::Written);
+        server.connect().await.unwrap();
+        let mut buffer = [0_u8; 64];
+        for expected in [first, second] {
+            let n = server.read(&mut buffer).await.unwrap();
+            assert_eq!(&buffer[..n], expected);
+        }
+        assert_eq!((switch.written(), switch.pipe()), (2, PipeState::Connected));
+        switch.set_live(false);
+        assert_eq!(port.write(&first), Delivery::NotTransmitted);
+        assert!(server.read(&mut buffer).await.map_or(true, |n| n == 0));
+    }
+}

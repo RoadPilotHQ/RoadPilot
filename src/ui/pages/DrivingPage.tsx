@@ -6,12 +6,13 @@ import { SimulationCard } from '../driving/SimulationCard'
 import { VehicleProfileCard } from '../driving/VehicleProfileCard'
 import { OverviewCards } from '../dashboard/OverviewCards'
 import { ValidationCard } from '../validation/ValidationCard'
+import { AutonomyCard } from '../autonomy/AutonomyCard'
 import { TruckView } from '../vehicle/TruckView'
 import { DataSourceBanner } from './pages'
 
 /**
  * The driving view: map with the truck, the vehicle view, speed and the current job together.
- * Read-only; nothing here controls the game.
+ * Only the autonomous driving card can control the game, and only after live output was selected.
  */
 export function DrivingPage() {
   return (
@@ -23,6 +24,7 @@ export function DrivingPage() {
           <ValidationCard />
         </div>
         <div className="driving-side">
+          <AutonomyCard />
           <TruckView />
           <ControlPreview />
           <VehicleProfileCard />

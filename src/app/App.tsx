@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { I18nProvider } from '@/i18n'
 import { ControlProvider } from '@/state/ControlProvider'
 import { DashboardProvider, useDashboard } from '@/state/DashboardProvider'
+import type { DrivingBridge } from '@/backend/drivingSource'
+import { DrivingProvider } from '@/state/DrivingProvider'
 import { MapProvider } from '@/state/MapProvider'
 import { NavigationProvider } from '@/state/NavigationProvider'
 import { ValidationProvider } from '@/state/ValidationProvider'
@@ -47,12 +49,14 @@ export function App({
   mapSource,
   navigationSource,
   reportExporter,
+  drivingBridge,
 }: {
   source?: DashboardSource
   controlSource?: ControlSource
   mapSource?: MapSource
   navigationSource?: NavigationSource
   reportExporter?: ReportExporter
+  drivingBridge?: DrivingBridge
 }) {
   return (
     <I18nProvider>
@@ -62,7 +66,9 @@ export function App({
             <NavigationProvider source={navigationSource}>
               <VehicleProvider>
                 <ValidationProvider exporter={reportExporter}>
-                  <Shell />
+                  <DrivingProvider bridge={drivingBridge}>
+                    <Shell />
+                  </DrivingProvider>
                 </ValidationProvider>
               </VehicleProvider>
             </NavigationProvider>

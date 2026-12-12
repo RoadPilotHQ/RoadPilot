@@ -1,6 +1,8 @@
 pub mod control;
 mod control_app;
 mod diagnostics;
+pub mod driving;
+mod driving_app;
 pub mod localization;
 mod map;
 mod navigation;
@@ -8,9 +10,9 @@ mod platform;
 mod telemetry;
 mod validation_export;
 
-use control::sender::NeutralRequests;
 use control_app::{ABORT_GRACE, ControlSlot, SHUTDOWN_GRACE, STATUS_EVENT, ShutdownOutcome};
 use diagnostics::recorder::{FINISH_TIMEOUT, Recorder};
+use driving::Driving;
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, RunEvent, Runtime};
 use telemetry::engine::{self, FrameFeed, SharedUpdate, UpdateSink};
@@ -65,6 +67,11 @@ fn register_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         map::map_status,
         map::map_tile,
         validation_export::save_validation_report,
+        driving_app::driving_status,
+        driving_app::driving_configure,
+        driving_app::driving_set_route,
+        driving_app::driving_set_live,
+        driving_app::driving_stop,
     ])
 }
 
@@ -96,11 +103,12 @@ pub fn run() {
 
             // The dry-run control runtime. If it cannot start, the application still runs and
             // reports control as unavailable; nothing is ever encoded in that case.
-            let control = ControlSlot::new();
+            let driving = Driving::default();
+            let control = ControlSlot::with_output(driving.output.clone());
             let emitter = app.handle().clone();
             if let Err(error) = control.start_observed(
                 feed,
-                Box::new(NeutralRequests),
+                driving.source(),
                 Some(Box::new(move |status| {
                     let _ = emitter.emit(STATUS_EVENT, status);
                 })),
@@ -109,6 +117,7 @@ pub fn run() {
                 eprintln!("RoadPilot: control runtime not started: {error:?}");
             }
             app.manage(control);
+            app.manage(driving);
             app.manage(RecorderState(Mutex::new(recorder)));
 
             // Road maps (display only): nothing is loaded until the user selects a package.
@@ -179,6 +188,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::control::sender::NeutralRequests;
     use control_app::CONTROL_COMMANDS;
     use serde_json::{Value, json};
     use tauri::ipc::{CallbackFn, InvokeBody};

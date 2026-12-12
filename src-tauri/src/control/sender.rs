@@ -51,6 +51,10 @@ use super::freshness::{
     Assessment, Discontinuity, FrameDigest, FreshnessConfig, FreshnessMonitor, Observation,
     Unusable,
 };
+use super::gate::live::OutputSwitch;
+use super::gate::{
+    ArmTicket, CommandWriter, CutReason, GateCommand, GateLink, GateOpener, LatchState,
+};
 use super::latency::LatencyMonitor;
 use super::log::{
     Bounded, ControlLog, DecisionEvent, DisarmStatus, Entry, LockTiming, MessageKind,
@@ -67,12 +71,41 @@ use super::timing::{TickDiagnostics, TimerKind, TimingStats};
 use super::vehicle::VehicleState;
 use super::watchdog::{WATCHDOG_SILENCE_LIMIT, WatchdogLink};
 use roadpilot_telemetry_client::ReceivedTelemetryFrame;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// What the controller wants this tick. In this phase no controller exists; the runtime uses
 /// [`NeutralRequests`].
 pub trait RequestSource: Send {
     fn next_request(&mut self, state: &VehicleState) -> ControlRequest;
+
+    /// Whether the controller can take over from this state; `false` refuses an activation.
+    fn may_activate(&mut self, _state: &VehicleState) -> bool {
+        true
+    }
+
+    /// Control has just become Active.
+    fn activated(&mut self) {}
+
+    /// The controller is done: the core disarms, which releases all axes.
+    fn wants_disarm(&self) -> bool {
+        false
+    }
+}
+
+/// The right to open and feed the output gate. It belongs to the control core alone.
+pub struct GateAttachment {
+    pub opener: GateOpener,
+    pub writer: CommandWriter,
+    pub link: GateLink,
+    /// Whether the gate's port writes to the game; only for what the log says.
+    pub output: Arc<OutputSwitch>,
+}
+
+struct Gated {
+    parts: GateAttachment,
+    /// Taken at the start of a processing step, before any command.
+    ticket: Option<ArmTicket>,
 }
 
 /// Asks for nothing: no steering claim, no throttle, no brake.
@@ -148,6 +181,7 @@ pub struct ControlCore<S: MessageSink> {
     scheduler: Scheduler,
     sink: S,
     source: Box<dyn RequestSource>,
+    gate: Option<Gated>,
     log: ControlLog,
     watchdog: WatchdogLink,
     /// A safety event handled in the current processing step: an external one from
@@ -211,6 +245,7 @@ impl<S: MessageSink> ControlCore<S> {
             scheduler: Scheduler::new(start),
             sink,
             source,
+            gate: None,
             log,
             watchdog,
             step_safety: None,
@@ -367,6 +402,50 @@ impl<S: MessageSink> ControlCore<S> {
         Some(transition)
     }
 
+    /// Routes output through the gate. Call once, before the first step.
+    pub fn attach_gate(&mut self, parts: GateAttachment) {
+        self.gate = Some(Gated {
+            parts,
+            ticket: None,
+        });
+    }
+
+    /// Closes the gate whenever output is not permitted.
+    fn sync_gate(&mut self) {
+        if self.supervisor.permits_output() {
+            return;
+        }
+        let state = self.supervisor.state();
+        let Some(gate) = &self.gate else { return };
+        if gate.parts.link.state().is_open() {
+            gate.parts
+                .link
+                .cut(if state == super::supervisor::State::Fault {
+                    CutReason::SupervisorFault
+                } else {
+                    CutReason::ManualDisarm
+                });
+        }
+        gate.parts.opener.publish_supervisor(state);
+    }
+
+    /// Opens the gate for the activation that was just accepted; a gate that does not open
+    /// is a safety event.
+    fn open_gate(&mut self, now: Instant) {
+        let Some(gate) = &mut self.gate else { return };
+        let opened = match (gate.ticket.take(), self.supervisor.take_activation_proof()) {
+            (Some(ticket), Some(proof)) => {
+                gate.parts.writer.beat(now);
+                gate.parts.link.check_gate(now).is_ok()
+                    && gate.parts.opener.open(ticket, proof).is_ok()
+            }
+            _ => false,
+        };
+        if !opened {
+            self.report(now, SafetyEvent::OutputGate);
+        }
+    }
+
     /// Encodes a message, hands it to the sink and logs exactly what happened.
     fn emit(
         &mut self,
@@ -376,7 +455,20 @@ impl<S: MessageSink> ControlCore<S> {
         adjustments: Adjustments,
     ) -> Delivery {
         let bytes = encode(&message);
-        let delivery = self.sink.deliver(&bytes);
+        let mut delivery = self.sink.deliver(&bytes);
+        // With a gate, its thread does the writing; a disarm follows from cutting it.
+        if let (Some(gate), WireMessage::Command(command)) = (&mut self.gate, message)
+            && let LatchState::Open { epoch } = gate.parts.link.state()
+        {
+            gate.parts.writer.publish(GateCommand {
+                command,
+                epoch,
+                computed_at: now,
+            });
+            if gate.parts.output.is_live() {
+                delivery = Delivery::HandedToGate;
+            }
+        }
         let (kind, bounded) = match message {
             WireMessage::Disarm => (MessageKind::Disarm, None),
             WireMessage::Command(c) => (
@@ -516,6 +608,12 @@ impl<S: MessageSink> ControlCore<S> {
             return self.refuse(command, Rejection::Safety(event), now);
         }
         let assessment = self.monitor.assess(now);
+        if command == Command::Activate
+            && let Some(sample) = assessment.usable()
+            && !self.source.may_activate(&sample.state)
+        {
+            return self.refuse(command, Rejection::Controller, now);
+        }
         let response = self.supervisor.command(command, &assessment);
         if let Some(transition) = response.transition {
             self.log_transition(now, transition);
@@ -528,9 +626,14 @@ impl<S: MessageSink> ControlCore<S> {
             self.log
                 .decision(now, DecisionEvent::CommandRejected { command, rejection });
         }
+        if command == Command::Activate && response.result.is_ok() {
+            self.source.activated();
+            self.open_gate(now);
+        }
         if !self.supervisor.permits_output() {
             self.flush_disarm(now);
         }
+        self.sync_gate();
         response
     }
 
@@ -591,6 +694,19 @@ impl<S: MessageSink> ControlCore<S> {
             let event = SafetyEvent::SenderTiming { gap };
             transition = transition.or(self.report(now, event));
             blocked = blocked.or(Some(event));
+        }
+        // The gate closed on its own (port failure, loop silence) or stopped stepping.
+        if self.supervisor.permits_output()
+            && let Some(gate) = &self.gate
+            && (gate.parts.link.check_gate(now).is_err() || !gate.parts.link.state().is_open())
+        {
+            let event = SafetyEvent::OutputGate;
+            transition = transition.or(self.report(now, event));
+            blocked = blocked.or(Some(event));
+        }
+        self.sync_gate();
+        if let Some(gate) = &mut self.gate {
+            gate.ticket = gate.parts.opener.prepare().ok();
         }
         self.step_safety = blocked;
         transition
@@ -658,6 +774,9 @@ impl<S: MessageSink> ControlCore<S> {
 
         // 4. The heartbeat the independent watchdog observes.
         self.watchdog.heartbeat.beat(now);
+        if let Some(gate) = &self.gate {
+            gate.parts.writer.beat(now);
+        }
 
         // 5. Output.
         let mut command_encoded = false;
@@ -668,6 +787,10 @@ impl<S: MessageSink> ControlCore<S> {
                 Err(reason) => withheld = Some(reason),
             }
         }
+        if self.supervisor.permits_output() && self.source.wants_disarm() {
+            self.on_command(Command::Disarm, now);
+        }
+        self.sync_gate();
         let disarm_encoded = if self.supervisor.permits_output() {
             false
         } else {
@@ -747,9 +870,11 @@ impl<S: MessageSink> ControlCore<S> {
         if let Some(t) = transition {
             self.log_transition(now, t);
         }
+        self.sync_gate();
         let disarm = match self.flush_disarm(now) {
             None => DisarmStatus::NotRequired,
-            Some(Delivery::NotTransmitted) => DisarmStatus::EncodedNotTransmitted,
+            // Never claims a transmission: the gate writes on its own thread.
+            Some(_) => DisarmStatus::EncodedNotTransmitted,
         };
         self.log.decision(now, DecisionEvent::Shutdown { disarm });
         ShutdownReport { transition, disarm }

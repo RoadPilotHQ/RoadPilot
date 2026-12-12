@@ -1,0 +1,51 @@
+/**
+ * Autonomous driving status as reported by the Rust backend (`src-tauri/src/driving_app.rs`).
+ * The UI displays it and sends requests; the backend controller and supervisor decide.
+ */
+export type DrivingStateCode =
+  | 'disabled'
+  | 'initializing'
+  | 'ready'
+  | 'accelerating'
+  | 'cruising'
+  | 'approachingCurve'
+  | 'turning'
+  | 'approachingStop'
+  | 'stopping'
+  | 'emergencyStop'
+  | 'error'
+
+export type StopCode =
+  | 'arrived'
+  | 'requested'
+  | 'emergency'
+  | 'noRoute'
+  | 'offRoute'
+  | 'steeringReversed'
+  | 'steeringIneffective'
+  | 'driverOverride'
+  | 'parkingBrake'
+  | 'reversing'
+
+export type PipeCode = 'idle' | 'connected' | 'unavailable' | 'failed'
+
+export interface DrivingStatus {
+  state: DrivingStateCode
+  live: boolean
+  pipe: PipeCode
+  messagesWritten: number
+  hasRoute: boolean
+  targetKmh: number
+  laneOffsetM: number
+  telemetry: {
+    stop: StopCode | null
+    targetMps: number
+    speedMps: number
+    steering: number
+    throttle: number
+    brake: number
+    offsetM: number
+    alongM: number
+    lengthM: number
+  }
+}

@@ -188,6 +188,9 @@ pub enum SafetyEvent {
     /// The controller produced a request that cannot be turned into a command (NaN or
     /// infinity). A controller error is a fault, never something to retry silently.
     InvalidControlRequest,
+    /// The output gate closed or stopped while output was permitted, or live output could
+    /// not be written (input plugin not running or not accepting).
+    OutputGate,
 }
 
 /// Why a transition happened.
@@ -222,6 +225,8 @@ pub enum Rejection {
     AlreadyArmed,
     /// Activation needs the Armed state.
     NotArmed,
+    /// The controller cannot take over from the present state (no route, or off it).
+    Controller,
     /// A fault must be reset before arming.
     FaultNotReset,
     NotInFault,

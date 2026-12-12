@@ -58,12 +58,14 @@ pub enum RuntimeCode {
 #[serde(rename_all = "camelCase")]
 pub enum ModeCode {
     DryRun,
+    Live,
 }
 
 impl From<OperatingMode> for ModeCode {
     fn from(mode: OperatingMode) -> Self {
         match mode {
             OperatingMode::DryRun => ModeCode::DryRun,
+            OperatingMode::Live => ModeCode::Live,
         }
     }
 }
@@ -108,12 +110,18 @@ impl From<GameId> for GameCode {
 #[serde(rename_all = "camelCase")]
 pub enum DeliveryCode {
     NotTransmitted,
+    HandedToGate,
+    Written,
+    Failed,
 }
 
 impl From<Delivery> for DeliveryCode {
     fn from(delivery: Delivery) -> Self {
         match delivery {
             Delivery::NotTransmitted => DeliveryCode::NotTransmitted,
+            Delivery::HandedToGate => DeliveryCode::HandedToGate,
+            Delivery::Written => DeliveryCode::Written,
+            Delivery::Failed => DeliveryCode::Failed,
         }
     }
 }
@@ -199,6 +207,7 @@ pub enum SafetyEventDto {
     WatchdogSilent { silent_ms: u64 },
     SenderTiming { gap_ms: u64 },
     InvalidControlRequest,
+    OutputGate,
 }
 
 impl From<SafetyEvent> for SafetyEventDto {
@@ -237,6 +246,7 @@ impl From<SafetyEvent> for SafetyEventDto {
                 gap_ms: millis(gap),
             },
             SafetyEvent::InvalidControlRequest => Self::InvalidControlRequest,
+            SafetyEvent::OutputGate => Self::OutputGate,
         }
     }
 }
@@ -309,6 +319,7 @@ pub enum RejectionDto {
     SpeedCapExceeded { speed_mps: f32, cap_mps: f32 },
     AlreadyArmed,
     NotArmed,
+    Controller,
     FaultNotReset,
     NotInFault,
     SupersededByDisarm,
@@ -326,6 +337,7 @@ impl From<Rejection> for RejectionDto {
             }
             Rejection::AlreadyArmed => Self::AlreadyArmed,
             Rejection::NotArmed => Self::NotArmed,
+            Rejection::Controller => Self::Controller,
             Rejection::FaultNotReset => Self::FaultNotReset,
             Rejection::NotInFault => Self::NotInFault,
             Rejection::SupersededByDisarm => Self::SupersededByDisarm,

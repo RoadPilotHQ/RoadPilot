@@ -1,0 +1,84 @@
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createDefaultDrivingBridge, type DrivingBridge } from '@/backend/drivingSource'
+import type { DrivingStatus } from '@/domain/autonomy'
+import { useNavigation } from './NavigationProvider'
+
+/** How often the driving status is read (ms). The controller itself runs in the backend. */
+const PERIOD_MS = 250
+
+interface DrivingValue {
+  /** `null` outside the desktop application and until the backend has answered. */
+  status: DrivingStatus | null
+  available: boolean
+  /** The last refused request, as the backend worded it. */
+  error: string | null
+  configure(targetKmh: number, laneOffsetM: number): void
+  setLive(live: boolean): void
+  stop(emergency: boolean): void
+}
+
+const DrivingContext = createContext<DrivingValue | null>(null)
+const defaultBridge = createDefaultDrivingBridge()
+
+export function DrivingProvider({
+  bridge = defaultBridge,
+  children,
+}: {
+  bridge?: DrivingBridge | null
+  children: ReactNode
+}) {
+  const route = useNavigation().route
+  const [status, setStatus] = useState<DrivingStatus | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  // The backend gets each route once, when it changes.
+  useEffect(() => {
+    bridge?.setRoute(route?.points ?? null).catch((e: unknown) => setError(String(e)))
+  }, [bridge, route])
+
+  useEffect(() => {
+    if (!bridge) return
+    let disposed = false
+    const read = () => {
+      bridge.status().then(
+        (s) => {
+          if (!disposed) setStatus(s)
+        },
+        () => {
+          if (!disposed) setStatus(null)
+        },
+      )
+    }
+    read()
+    const id = setInterval(read, PERIOD_MS)
+    return () => {
+      disposed = true
+      clearInterval(id)
+    }
+  }, [bridge])
+
+  const value = useMemo<DrivingValue>(() => {
+    const run = (request: Promise<void> | undefined) => {
+      request?.then(
+        () => setError(null),
+        (e: unknown) => setError(String(e)),
+      )
+    }
+    return {
+      status,
+      available: bridge !== null,
+      error,
+      configure: (targetKmh, laneOffsetM) => run(bridge?.configure(targetKmh, laneOffsetM)),
+      setLive: (live) => run(bridge?.setLive(live)),
+      stop: (emergency) => run(bridge?.stop(emergency)),
+    }
+  }, [bridge, status, error])
+
+  return <DrivingContext.Provider value={value}>{children}</DrivingContext.Provider>
+}
+
+export function useDriving(): DrivingValue {
+  const ctx = useContext(DrivingContext)
+  if (!ctx) throw new Error('useDriving must be used inside <DrivingProvider>')
+  return ctx
+}

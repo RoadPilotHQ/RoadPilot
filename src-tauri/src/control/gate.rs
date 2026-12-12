@@ -126,6 +126,8 @@
 //! thread. The reaction is *bounded by the checks*, not real-time: no reaction time is
 //! guaranteed on Windows.
 
+pub mod live;
+
 use super::command::ControlCommand;
 use super::protocol::{MESSAGE_LEN, WireMessage, encode};
 use super::sink::{Delivery, OperatingMode};
@@ -169,6 +171,8 @@ pub enum CutReason {
     GateEnded = 8,
     /// The latch was open with an epoch the supervisor mirror did not confirm.
     SupervisorMismatch = 9,
+    /// The port could not write a command.
+    PortFailed = 10,
 }
 
 impl CutReason {
@@ -182,6 +186,7 @@ impl CutReason {
             7 => Self::GateFailed,
             8 => Self::GateEnded,
             9 => Self::SupervisorMismatch,
+            10 => Self::PortFailed,
             // 1, and anything that cannot occur: closed.
             _ => Self::Initial,
         }
@@ -858,11 +863,13 @@ impl GateRunner {
             return report;
         }
         let bytes = encode(&WireMessage::Command(command.command));
-        match port.write(&bytes) {
-            Delivery::NotTransmitted => {}
+        if port.write(&bytes) == Delivery::Failed {
+            // Disarmed below; the control loop sees the closed latch and faults.
+            shared.latch.cut(CutReason::PortFailed);
+        } else {
+            counters.commands_written.fetch_add(1, SeqCst);
+            report.command_written = true;
         }
-        counters.commands_written.fetch_add(1, SeqCst);
-        report.command_written = true;
         // A cut that arrived during the write is answered at once.
         Self::settle(shared, shared.latch.state(), port, &mut report);
         report
@@ -881,9 +888,8 @@ impl GateRunner {
             return;
         }
         let bytes = encode(&WireMessage::Disarm);
-        match port.write(&bytes) {
-            Delivery::NotTransmitted => {}
-        }
+        // A failed write closes the pipe, which releases the axes as well.
+        port.write(&bytes);
         shared.seen_epoch.store(0, SeqCst);
         shared.counters.disarms_written.fetch_add(1, SeqCst);
         report.disarm_written = true;
