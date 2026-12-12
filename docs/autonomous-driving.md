@@ -2,7 +2,7 @@
 
 RoadPilot can steer, accelerate and brake a truck along a planned route through the RoadPilot Input plugin ([RoadPilot-SDK](https://github.com/RoadPilotHQ/RoadPilot-SDK)).
 
-**Status: tested in simulation only. It has never controlled a truck in ATS or ETS2.** Do not expect it to work on the first attempt: the input plugin, the steering sign and range, the pedal response and the map alignment are unverified in a game.
+**Status: the three input axes are verified one at a time in ATS with the truck standing (2026-12-12). Autonomous driving itself is tested in simulation only and has never driven a truck.** Do not expect it to work on the first attempt: several axes at once, the pedal response while driving and the map alignment are unverified in a game.
 
 Single player only. Multiplayer mods generally forbid autopilots.
 
@@ -63,9 +63,25 @@ Live output is off at every start of the application and can only be selected wh
    powershell -ExecutionPolicy Bypass -File tools\input-binding\send-axis.ps1 -Axis steering -Seconds 60 -Delay 10
    ```
 
-   Do not bind throttle or brake before steering has passed. Then check each side on its own with `-Direction Left`, `-Direction Right` and `-Direction Neutral`, without clicking away from the game. A positive steering value must turn the truck's wheel **left** (invert the axis in the game if it does not), and neutral must bring the wheel to the centre. Stop here if any of them differs. If the helper reports that nothing reached the game, look for `[roadpilot-input]` lines in `game.log.txt` (RoadPilot-SDK, `docs/PROTOCOL.md`).
+   Bind steering first and check each side with `-Direction Left`, `-Direction Right` and `-Direction Neutral`: a positive value must turn the wheel **left** (invert the axis in the game if it does not) and neutral must centre it. Then bind throttle and brake with `-Axis throttle` and `-Axis brake`, gearbox in neutral.
+
+   **Check the pedal calibration after binding.** In ATS, binding these axes set the pedals to a full-range, inverted axis, so that the plugin's resting value 0 meant about 44 % pedal, with no script running. The pedals must read 0 at rest. In the profile's `controls.sii` that is `c_jzthrottle 1`, `c_jithrottle 0`, `c_jzbrake 1`, `c_jibrake 0` (change them with the game closed and keep a copy, if the options menu does not offer it).
 
 3. Use an automatic gearbox, engine on. Check that your keyboard still works while the RoadPilot axes are bound.
+
+## Multi-axis test
+
+After each axis has passed on its own, test steering together with one pedal. The truck must be **standing, engine running, gearbox in neutral, parking brake on**; close RoadPilot and other test scripts.
+
+```
+powershell -ExecutionPolicy Bypass -File tools\input-binding\multi-axis-test.ps1 -Phases SteerThrottle
+```
+
+Click into the game during the 10 s delay. Expected: the wheel turns left with the tachometer rising, returns to centre and idle, then the same to the right. Then run `-Phases SteerBrake`: the wheel turns while the brake indication shows, and both return to zero. Defaults are steering 0.25, pedals 0.3 (the game's 10 % dead zone makes that about 22 % pedal) and 3 s per phase; see `-SteeringAmount`, `-ThrottleAmount`, `-BrakeAmount`, `-PhaseSeconds`, `-NeutralSeconds`. Throttle and brake are never sent together.
+
+`Ctrl+C` releases all axes. Stop if the truck moves, if something stays applied after `Released.`, or if anything moves that was not announced. The script's "handed" values show what reached the game's input interface, not what the truck did.
+
+`multi-axis-test.check.ps1` checks the script against a fake plugin pipe, without a game.
 
 ## Test levels
 
@@ -74,7 +90,7 @@ Run them in order and stop at the first failure. Record each with the [ATS valid
 | Level              | Setup                             | Passes when                                                                                    | Status                 |
 | ------------------ | --------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------- |
 | 1 Controller tests | `cargo test`                      | All pass                                                                                       | **Passed** (simulated) |
-| 2 Standing truck   | `send-axis.ps1`, parking brake on | Each axis moves in the right direction; wheel returns to centre and pedals to 0 when it ends   | Not run                |
+| 2 Standing truck   | `send-axis.ps1`, parking brake on | Each axis moves in the right direction; wheel returns to centre and pedals to 0 when it ends   | **Passed** (in ATS)    |
 | 3 Straight road    | Empty straight road, 15 km/h      | Smooth start, speed within ±3 km/h, no weaving, _Stop_, _Emergency stop_ and braking take over | Not run                |
 | 4 Curves           | Gentle, then tighter              | Slows before the curve, stays in the lane, no oscillation                                      | Not run                |
 | 5 Route            | A short route with junctions      | Follows it and stops at the destination                                                        | Not run                |
