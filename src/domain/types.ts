@@ -105,6 +105,18 @@ export interface DynamicsData {
   steering: number | null
   cruiseControl: boolean | null
   cruiseControlKmh: number | null
+  /** What the simulation applies, including cruise control and automatic functions. */
+  throttleEffective: number | null
+  brakeEffective: number | null
+  steeringEffective: number | null
+  /** Positive = turning left. */
+  yawRateDegS: number | null
+  /** Positive = to the right. */
+  lateralAccelerationMs2: number | null
+  /** Road wheel angle of the first steerable wheel, positive = left. */
+  wheelAngleDeg: number | null
+  /** Calculated from the wheel geometry. */
+  wheelbaseM: number | null
 }
 
 /** Route Advisor values as provided by the game. */

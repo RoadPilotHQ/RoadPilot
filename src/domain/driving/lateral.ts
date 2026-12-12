@@ -6,7 +6,7 @@
  * ahead on the route, so it is tolerant of small offsets and noisy geometry, needs no curvature
  * or derivative of the path, and degrades gracefully. Stanley's cross-track term reacts
  * strongly to exactly the offsets the map cannot be trusted for. The lookahead grows with speed
- * for stability; the steering angle is limited by the lateral acceleration the vehicle may
+ * for stability, the pose is predicted over the steering lag, and the steering angle is limited by the lateral acceleration the vehicle may
  * produce at that speed, smoothed and rate limited.
  *
  * **Localization uncertainty is handled by refusing, not by guessing.** There is no steering
@@ -173,9 +173,13 @@ export function stepLateral(
     p.lookaheadMinM,
     p.lookaheadMaxM,
   )
-  const target = pointAt(route, track.along + lookahead)
-  const dx = target.x - pose.x
-  const dz = target.z - pose.z
+  // The steering acts late (actuator and smoothing): aim from where the truck will be by then,
+  // and move the point on the route with it.
+  const lead = (config.steeringTauS + p.smoothingTauS) * speed
+  const target = pointAt(route, track.along + lead + lookahead)
+  const ahead = forwardOf(pose.headingDeg)
+  const dx = target.x - (pose.x + ahead.x * lead)
+  const dz = target.z - (pose.z + ahead.z * lead)
   const distance = Math.hypot(dx, dz)
   const f = forwardOf(pose.headingDeg)
   // Angle to the target, positive when it is to the left (cross of forward and target, negated:

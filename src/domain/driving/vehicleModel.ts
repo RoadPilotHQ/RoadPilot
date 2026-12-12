@@ -121,8 +121,16 @@ export function speedForSteer(config: VehicleConfig, deltaRad: number): number {
 }
 
 /**
+ * Share of a known understeer the steering demand makes up for in advance. The path controller
+ * corrects the rest by itself; compensating all of it, together with its prediction of the
+ * steering lag, over-steered in the simulation.
+ */
+const UNDERSTEER_COMPENSATION_SHARE = 0.25
+
+/**
  * The normalized steering input (-1..1) for a kinematic angle at a speed: a known understeer
- * factor and a known speed dependence of the steering are compensated, unknown ones are not.
+ * factor (in part) and a known speed dependence of the steering are compensated, unknown ones
+ * are not.
  */
 export function steeringInputFor(
   config: VehicleConfig,
@@ -130,7 +138,8 @@ export function steeringInputFor(
   speedMps: number,
 ): number {
   const v2 = Math.max(0, speedMps) ** 2
-  const understeer = 1 + ((config.understeerS2M ?? 0) * v2) / config.wheelbaseM
+  const understeer =
+    1 + (UNDERSTEER_COMPENSATION_SHARE * (config.understeerS2M ?? 0) * v2) / config.wheelbaseM
   const wheel = Math.atan(Math.tan(kinematicRad) * understeer)
   const ratio = 1 + (config.steeringSpeedFactorS2M2 ?? 0) * v2
   return clamp((wheel * ratio) / rad(config.maxWheelAngleDeg), -1, 1)

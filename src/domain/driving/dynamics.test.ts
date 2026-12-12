@@ -134,9 +134,19 @@ describe('longitudinal dynamics', () => {
     expect(Math.abs(truck.speedMps - 20)).toBeLessThan(0.3)
   })
 
+  it('does not wind up the integral while the target ramps', () => {
+    const p = defaultControllerConfig().longitudinal
+    const [state] = stepLongitudinal(
+      LONGITUDINAL_INITIAL,
+      { targetMps: 25, speedMps: 10, ageMs: 20, dt: 0.04 },
+      p,
+    )
+    expect(state.integral).toBe(0)
+  })
+
   it('does not wind up the integral while full throttle is not enough', () => {
     const p = defaultControllerConfig().longitudinal
-    let state: LongitudinalState = LONGITUDINAL_INITIAL
+    let state: LongitudinalState = { ...LONGITUDINAL_INITIAL, ramped: 25 }
     for (let i = 0; i < 500; i++) {
       state = stepLongitudinal(
         state,

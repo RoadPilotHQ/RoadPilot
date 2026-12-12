@@ -67,6 +67,13 @@ describe('snapshotFromTelemetry', () => {
       steering: -0.12,
       cruiseControl: true,
       cruiseControlKmh: 80,
+      throttleEffective: null,
+      brakeEffective: null,
+      steeringEffective: null,
+      yawRateDegS: null,
+      lateralAccelerationMs2: null,
+      wheelAngleDeg: null,
+      wheelbaseM: null,
     })
     expect(s.job).toMatchObject({
       state: 'active',

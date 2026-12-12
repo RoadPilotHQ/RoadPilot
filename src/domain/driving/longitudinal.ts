@@ -32,6 +32,8 @@ export interface LongitudinalParams {
   /** How fast the target speed may rise / fall (m/s²). */
   targetRiseMs2: number
   targetFallMs2: number
+  /** How quickly the ramp's rate is taken back as it approaches the target (m/s³). */
+  rampEaseMs3: number
   /** Demand magnitude to leave coasting, and to return to it (hysteresis). */
   coastEnterMs2: number
   coastExitMs2: number
@@ -49,6 +51,7 @@ export const LONGITUDINAL_DEFAULTS: Omit<LongitudinalParams, 'maxAccelMs2' | 'ma
   brakeJerkLimitMs3: 2.5,
   targetRiseMs2: 0.8,
   targetFallMs2: 2.0,
+  rampEaseMs3: 1.2,
   coastEnterMs2: 0.08,
   coastExitMs2: 0.03,
   holdBrake: 0.3,
@@ -146,10 +149,14 @@ export function stepLongitudinal(
 
   // Ramp the target: start from the actual speed, so the first step makes no jump.
   const from = state.ramped ?? v
+  // The ramp eases into the target: its rate shrinks as the gap closes, so that the truck is not
+  // still accelerating or braking hard when it arrives, which would carry it past.
+  const rate = (limit: number) =>
+    Math.min(limit, Math.max(0.1, Math.sqrt(2 * p.rampEaseMs3 * Math.abs(target - from))))
   const ramped =
     target >= from
-      ? Math.min(target, from + p.targetRiseMs2 * dt)
-      : Math.max(target, from - p.targetFallMs2 * dt)
+      ? Math.min(target, from + rate(p.targetRiseMs2) * dt)
+      : Math.max(target, from - rate(p.targetFallMs2) * dt)
   const rampAccel = clamp((ramped - from) / dt, -p.targetFallMs2, p.targetRiseMs2)
   const error = ramped - v
 
@@ -160,14 +167,14 @@ export function stepLongitudinal(
   }
 
   // Integral with anti-windup: it stops growing in the direction the demand or a pedal is
-  // saturated.
+  // saturated, and while the target still ramps, where the lag would wind it up.
   const raw = rampAccel + p.kp * error + state.integral
   const saturatedHigh =
     error > 0 && (raw >= p.maxAccelMs2 || raw + cap.resistanceMs2 >= cap.driveMs2)
   const saturatedLow =
     error < 0 && (raw <= -p.maxDecelMs2 || raw + cap.resistanceMs2 <= -cap.brakeMs2)
   const integral =
-    saturatedHigh || saturatedLow
+    saturatedHigh || saturatedLow || ramped !== target
       ? state.integral
       : clamp(state.integral + p.ki * error * dt, -p.integralLimitMs2, p.integralLimitMs2)
   const wanted = clamp(rampAccel + p.kp * error + integral, -p.maxDecelMs2, p.maxAccelMs2)
