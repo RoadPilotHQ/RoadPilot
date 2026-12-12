@@ -8,6 +8,8 @@ export interface DrivingBridge {
   setRoute(points: readonly (readonly [number, number])[] | null): Promise<void>
   setLive(live: boolean): Promise<void>
   stop(emergency: boolean): Promise<void>
+  monitorAxis(device: string, axis: number, monitored: boolean): Promise<void>
+  monitorMouse(monitored: boolean): Promise<void>
 }
 
 const tauriBridge: DrivingBridge = {
@@ -16,6 +18,9 @@ const tauriBridge: DrivingBridge = {
   setRoute: (points) => invoke('driving_set_route', { points }),
   setLive: (live) => invoke('driving_set_live', { live }),
   stop: (emergency) => invoke('driving_stop', { emergency }),
+  monitorAxis: (device, axis, monitored) =>
+    invoke('driving_monitor_axis', { device, axis, monitored }),
+  monitorMouse: (monitored) => invoke('driving_monitor_mouse', { monitored }),
 }
 
 /** `null` outside the desktop application: nothing can drive there. */

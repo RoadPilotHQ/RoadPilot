@@ -2,6 +2,9 @@
 //! control loop share. Commands leave it only through the supervised pipeline of
 //! [`crate::control`].
 
+pub mod devices;
+#[cfg(windows)]
+pub mod hardware;
 pub mod pilot;
 pub mod takeover;
 
@@ -215,6 +218,7 @@ pub fn request_stop(driving: &Driving, control: &ControlStatus, emergency: bool)
 /// The controller behind the real supervisor, generator and output gate, with simulated frames.
 #[cfg(test)]
 mod tests {
+    use super::devices::{AxisSpec, DeviceKind, LEFT_STICK_DEAD, Rule};
     use super::takeover::Keys;
     use super::*;
     use crate::control::gate::live::PipePort;
@@ -321,6 +325,7 @@ mod tests {
                     self.core.tick(now);
                 }
                 self.driving.steering.observe(self.keys, Instant::now());
+                self.driving.steering.raw_beat(Instant::now());
                 self.gate.step(now);
             }
         }
@@ -515,6 +520,7 @@ mod tests {
 
     /// The player has tapped both steering keys in the game, and let go.
     fn prove(steering: &SteeringMonitor) {
+        steering.raw_beat(Instant::now());
         for (left, right) in [(true, false), (false, true), (false, false)] {
             let keys = Keys {
                 left,
@@ -700,6 +706,105 @@ mod tests {
         assert!(rig.command(Command::Activate));
         rig.run(200);
         assert_eq!(rig.core.state(), State::Active);
+    }
+
+    const WHEEL_X: AxisSpec = AxisSpec {
+        id: 1,
+        label: "x",
+        rule: Rule::Position,
+        monitored: true,
+    };
+    const PAD_X: AxisSpec = AxisSpec {
+        id: 1,
+        label: "leftStick",
+        rule: Rule::Stick {
+            dead: LEFT_STICK_DEAD,
+        },
+        monitored: true,
+    };
+
+    /// Connects a device and moves it once in the game, then lets it rest at the centre.
+    fn prove_device(steering: &SteeringMonitor, axis: AxisSpec) {
+        steering.device_connected("d", "Device", DeviceKind::Wheel, &[axis]);
+        for value in [0.0, 0.5, 0.0] {
+            steering.axis("d", 1, value, true);
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_wheel_or_stick_releases_every_axis_during_acceleration_and_braking() {
+        for (name, axis, value, braking) in [
+            (r"\\.\pipe\roadpilot-test-wheel-left", WHEEL_X, -0.1, false),
+            (r"\\.\pipe\roadpilot-test-wheel-right", WHEEL_X, 0.1, true),
+            (r"\\.\pipe\roadpilot-test-pad-left", PAD_X, -0.5, true),
+            (r"\\.\pipe\roadpilot-test-pad-right", PAD_X, 0.5, false),
+        ] {
+            let (mut server, mut rig) = live_on_test_pipe(name);
+            prove_device(&rig.driving.steering, axis);
+            // Proving counted as steering; the player starts again.
+            rig.run(48);
+            assert_eq!(rig.core.state(), State::Disabled);
+            assert!(rig.command(Command::Arm) && rig.command(Command::Activate));
+            rig.run(1_500);
+            // Drift and noise change nothing.
+            rig.driving.steering.axis("d", 1, 0.03, true);
+            rig.run(200);
+            assert_eq!(rig.core.state(), State::Active, "{name}");
+            if braking {
+                request_stop(&rig.driving, &rig.core.status(rig.now()), false);
+                rig.run(400);
+                assert!(rig.driving.pilot().telemetry().brake > 0.3);
+            } else {
+                assert!(throttle(&rig) > 0.05);
+            }
+            rig.driving.steering.axis("d", 1, value, true);
+            rig.run(48);
+            assert_taken_over(&mut server, &mut rig).await;
+        }
+    }
+
+    #[test]
+    fn a_lost_device_ends_a_live_drive_and_its_return_resumes_nothing() {
+        let driving = on_a_route();
+        let mut source = driving.source();
+        driving.output.set_live(true);
+        prove(&driving.steering);
+        prove_device(&driving.steering, WHEEL_X);
+        assert!(source.may_activate(&standing_state()));
+        source.activated();
+        assert!(source.next_request(&standing_state()).steering.is_some());
+        driving.steering.device_disconnected("d");
+        let r = source.next_request(&standing_state());
+        assert_eq!((r.steering, r.throttle, r.brake), (None, 0.0, 0.0));
+        assert!(source.wants_disarm());
+        driving
+            .steering
+            .device_connected("d", "Device", DeviceKind::Wheel, &[WHEEL_X]);
+        let r = source.next_request(&standing_state());
+        assert_eq!((r.steering, r.throttle, r.brake), (None, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_monitored_device_must_have_been_seen_before_a_live_drive() {
+        let driving = on_a_route();
+        let mut source = driving.source();
+        driving.output.set_live(true);
+        prove(&driving.steering);
+        driving
+            .steering
+            .device_connected("d", "Device", DeviceKind::Gamepad, &[PAD_X]);
+        assert!(!source.may_activate(&standing_state()), "never moved");
+        driving.steering.axis("d", 1, 0.9, true);
+        assert!(!source.may_activate(&standing_state()), "still held over");
+        driving.steering.axis("d", 1, 0.0, true);
+        assert!(source.may_activate(&standing_state()));
+        // Or the player says it does not steer.
+        driving
+            .steering
+            .device_connected("e", "Other", DeviceKind::Gamepad, &[PAD_X]);
+        assert!(!source.may_activate(&standing_state()));
+        assert!(driving.steering.monitor_axis("e", 1, false));
+        assert!(source.may_activate(&standing_state()));
     }
 
     #[test]

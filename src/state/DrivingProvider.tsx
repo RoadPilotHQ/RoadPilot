@@ -15,6 +15,8 @@ interface DrivingValue {
   configure(settings: DrivingSettings): void
   setLive(live: boolean): void
   stop(emergency: boolean): void
+  monitorAxis(device: string, axis: number, monitored: boolean): void
+  monitorMouse(monitored: boolean): void
 }
 
 const DrivingContext = createContext<DrivingValue | null>(null)
@@ -71,6 +73,8 @@ export function DrivingProvider({
       configure: (settings) => run(bridge?.configure(settings)),
       setLive: (live) => run(bridge?.setLive(live)),
       stop: (emergency) => run(bridge?.stop(emergency)),
+      monitorAxis: (device, axis, monitored) => run(bridge?.monitorAxis(device, axis, monitored)),
+      monitorMouse: (monitored) => run(bridge?.monitorMouse(monitored)),
     }
   }, [bridge, status, error])
 

@@ -40,6 +40,18 @@ export interface DrivingSettings {
   maxThrottle: number
 }
 
+export type AxisLabel =
+  'leftStick' | 'rightStick' | 'x' | 'steering' | 'z' | 'rx' | 'ry' | 'rz' | 'slider' | 'axis'
+
+export interface SteeringDevice {
+  id: string
+  name: string
+  kind: 'gamepad' | 'wheel'
+  connected: boolean
+  /** Empty: nothing of it can be monitored. */
+  axes: { id: number; label: AxisLabel; monitored: boolean; seen: boolean }[]
+}
+
 export interface DrivingStatus {
   state: DrivingStateCode
   live: boolean
@@ -55,6 +67,11 @@ export interface DrivingStatus {
     available: boolean
     leftSeen: boolean
     rightSeen: boolean
+    /** Everything monitored has been seen: live output can be selected. */
+    ready: boolean
+    mouseMonitored: boolean
+    mouseSeen: boolean
+    devices: SteeringDevice[]
   }
   telemetry: {
     stop: StopCode | null

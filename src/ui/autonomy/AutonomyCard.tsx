@@ -34,7 +34,8 @@ export function AutonomyCard() {
   const f = useVehicleFormat()
   const { snapshot } = useDashboard()
   const { snapshot: control, request } = useControl()
-  const { status, available, error, configure, setLive, stop } = useDriving()
+  const { status, available, error, configure, setLive, stop, monitorAxis, monitorMouse } =
+    useDriving()
   const { guidance, position } = useNavigation()
   const [understood, setUnderstood] = useState(false)
 
@@ -45,7 +46,7 @@ export function AutonomyCard() {
   const safety = control.status?.lastSafetyEvent
 
   const takeover = status?.takeover
-  const takeoverReady = !!(takeover?.available && takeover.leftSeen && takeover.rightSeen)
+  const takeoverReady = !!takeover?.ready
   const seen = (value: boolean | undefined) =>
     f.t(value ? 'autonomy.takeover.seen' : 'autonomy.takeover.missing')
 
@@ -231,6 +232,46 @@ export function AutonomyCard() {
               right: seen(takeover?.rightSeen),
             })}
       </p>
+
+      <fieldset className="takeover-devices" disabled={controlState !== 'disabled'}>
+        <legend>{f.t('autonomy.devices.title')}</legend>
+        {takeover?.devices.map((device) => (
+          <div key={device.id} data-testid="steering-device">
+            <p className="note">
+              {device.name}
+              {device.connected ? '' : ` · ${f.t('autonomy.devices.disconnected')}`}
+              {device.axes.length === 0 ? ` · ${f.t('autonomy.devices.unsupported')}` : ''}
+            </p>
+            {device.axes.map((axis) => (
+              <label key={axis.id} className="validation-confirm">
+                <input
+                  type="checkbox"
+                  checked={axis.monitored}
+                  onChange={(e) => monitorAxis(device.id, axis.id, e.target.checked)}
+                />
+                {f.t(`autonomy.devices.axis.${axis.label}`)}
+                {axis.monitored && device.connected
+                  ? ` · ${f.t(axis.seen ? 'autonomy.takeover.seen' : 'autonomy.devices.move')}`
+                  : ''}
+              </label>
+            ))}
+          </div>
+        ))}
+        {takeover && takeover.devices.length === 0 ? (
+          <p className="note">{f.t('autonomy.devices.none')}</p>
+        ) : null}
+        <label className="validation-confirm">
+          <input
+            type="checkbox"
+            checked={takeover?.mouseMonitored ?? false}
+            onChange={(e) => monitorMouse(e.target.checked)}
+          />
+          {f.t('autonomy.devices.mouse')}
+          {takeover?.mouseMonitored
+            ? ` · ${f.t(takeover.mouseSeen ? 'autonomy.takeover.seen' : 'autonomy.devices.move')}`
+            : ''}
+        </label>
+      </fieldset>
 
       <label className="validation-confirm">
         <input

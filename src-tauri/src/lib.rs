@@ -72,6 +72,8 @@ fn register_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         driving_app::driving_set_route,
         driving_app::driving_set_live,
         driving_app::driving_stop,
+        driving_app::driving_monitor_axis,
+        driving_app::driving_monitor_mouse,
     ])
 }
 

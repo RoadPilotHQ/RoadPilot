@@ -16,7 +16,15 @@ const status: DrivingStatus = {
   laneOffsetM: 2.5,
   maxAccelMps2: 0.5,
   maxThrottle: 0.4,
-  takeover: { available: true, leftSeen: true, rightSeen: true },
+  takeover: {
+    available: true,
+    leftSeen: true,
+    rightSeen: true,
+    ready: true,
+    mouseMonitored: false,
+    mouseSeen: false,
+    devices: [],
+  },
   telemetry: {
     stop: null,
     targetMps: 0,
@@ -37,6 +45,8 @@ async function open(takeover = status.takeover) {
     setRoute: vi.fn(async () => {}),
     setLive: vi.fn(async () => {}),
     stop: vi.fn(async () => {}),
+    monitorAxis: vi.fn(async () => {}),
+    monitorMouse: vi.fn(async () => {}),
   }
   const sent: OperatorCommand[] = []
   const control: ControlBridge = {
@@ -64,7 +74,7 @@ it('starts as a dry run and needs a confirmation before live output', async () =
   expect(card().getByText('Dry run · sends nothing')).toBeTruthy()
   const enable = card().getByRole('button', { name: 'Enable live output' })
   expect(enable).toHaveProperty('disabled', true)
-  await click(card().getByRole('checkbox'))
+  await click(card().getByRole('checkbox', { name: /I am ready/ }))
   await click(enable)
   expect(driving.setLive).toHaveBeenCalledWith(true)
   expect(sent).toEqual([])
@@ -104,8 +114,8 @@ it('shows the acceleration and throttle limits and sends a change with the other
 })
 
 it('keeps live output locked until both steering keys were detected in the game', async () => {
-  const { click, card } = await open({ available: true, leftSeen: true, rightSeen: false })
-  await click(card().getByRole('checkbox'))
+  const { click, card } = await open({ ...status.takeover, rightSeen: false, ready: false })
+  await click(card().getByRole('checkbox', { name: /I am ready/ }))
   expect(card().getByRole('button', { name: 'Enable live output' })).toHaveProperty(
     'disabled',
     true,
@@ -114,11 +124,36 @@ it('keeps live output locked until both steering keys were detected in the game'
 })
 
 it('says when steering takeover detection is not running', async () => {
-  const { click, card } = await open({ available: false, leftSeen: true, rightSeen: true })
-  await click(card().getByRole('checkbox'))
+  const { click, card } = await open({ ...status.takeover, available: false, ready: false })
+  await click(card().getByRole('checkbox', { name: /I am ready/ }))
   expect(card().getByRole('button', { name: 'Enable live output' })).toHaveProperty(
     'disabled',
     true,
   )
   expect(card().getByTestId('takeover-check').textContent).toContain('not running')
+})
+
+it('lists steering devices and lets the player choose what takes over', async () => {
+  const { click, card, driving } = await open({
+    ...status.takeover,
+    ready: false,
+    devices: [
+      {
+        id: 'xinput:0',
+        name: 'Xbox-type gamepad 1',
+        kind: 'gamepad',
+        connected: true,
+        axes: [{ id: 1, label: 'leftStick', monitored: true, seen: false }],
+      },
+      { id: 'w', name: 'Old wheel', kind: 'wheel', connected: false, axes: [] },
+    ],
+  })
+  const [pad, wheel] = card().getAllByTestId('steering-device') as [HTMLElement, HTMLElement]
+  expect(pad.textContent).toContain('Left stick · move it once with the game in front')
+  expect(wheel.textContent).toContain('disconnected')
+  expect(wheel.textContent).toContain('steering on it is not detected')
+  await click(card().getByRole('checkbox', { name: /Left stick/ }))
+  expect(driving.monitorAxis).toHaveBeenCalledWith('xinput:0', 1, false)
+  await click(card().getByRole('checkbox', { name: /Mouse/ }))
+  expect(driving.monitorMouse).toHaveBeenCalledWith(true)
 })

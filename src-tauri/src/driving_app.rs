@@ -5,6 +5,7 @@
 use crate::control::gate::live::PipeState;
 use crate::control::status::StateCode;
 use crate::control_app::ControlSlot;
+use crate::driving::devices::DeviceStatus;
 use crate::driving::pilot::{Path, Settings, Telemetry};
 use crate::driving::{
     Driving, DrivingState, MAX_LANE_OFFSET_M, MAX_TARGET_KMH, MIN_TARGET_KMH, driving_state,
@@ -23,6 +24,11 @@ pub struct TakeoverStatus {
     available: bool,
     left_seen: bool,
     right_seen: bool,
+    /// Whether everything monitored has been seen, so that live output can be selected.
+    ready: bool,
+    mouse_monitored: bool,
+    mouse_seen: bool,
+    devices: Vec<DeviceStatus>,
 }
 
 #[derive(Debug, Serialize)]
@@ -64,7 +70,12 @@ fn status_of(driving: &Driving, slot: &ControlSlot) -> DrivingStatus {
         max_throttle: settings.max_throttle,
         takeover: {
             let (left_seen, right_seen) = driving.steering.seen();
+            let (mouse_monitored, mouse_seen) = driving.steering.mouse_status();
             TakeoverStatus {
+                ready: driving.steering.ready(Instant::now()),
+                mouse_monitored,
+                mouse_seen,
+                devices: driving.steering.devices(),
                 available: driving.steering.available(Instant::now()),
                 left_seen,
                 right_seen,
@@ -133,10 +144,46 @@ pub fn driving_set_live(
     }
     if live && !driving.steering.ready(Instant::now()) {
         return Err(
-            "live output is locked until A and D have been detected with the game in front".into(),
+            "live output is locked until A, D and every monitored device have been detected with \
+             the game in front"
+                .into(),
         );
     }
     driving.output.set_live(live);
+    Ok(())
+}
+
+/// What is watched can be chosen only while control is disabled, so never during a drive.
+fn while_disabled(slot: &ControlSlot) -> Result<(), String> {
+    if slot.status().state != StateCode::Disabled {
+        return Err("monitored devices can only be changed while driving is disabled".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn driving_monitor_axis(
+    driving: tauri::State<'_, Driving>,
+    slot: tauri::State<'_, ControlSlot>,
+    device: String,
+    axis: u32,
+    monitored: bool,
+) -> Result<(), String> {
+    while_disabled(&slot)?;
+    if !driving.steering.monitor_axis(&device, axis, monitored) {
+        return Err("unknown device axis".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn driving_monitor_mouse(
+    driving: tauri::State<'_, Driving>,
+    slot: tauri::State<'_, ControlSlot>,
+    monitored: bool,
+) -> Result<(), String> {
+    while_disabled(&slot)?;
+    driving.steering.monitor_mouse(monitored);
     Ok(())
 }
 
