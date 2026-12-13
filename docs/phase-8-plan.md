@@ -1,6 +1,6 @@
 # Phase 8: Autonomous Driving Stabilization
 
-**Status: in progress (Phase 8B). WP0 and WP1 are done ([drive-analysis.md](drive-analysis.md)); no live test has been run since the first lap.** Starting point: one successful live lap at 10 km/h ([live-tests.md](live-tests.md)). Phase 7 is that first live drive; Phase 8 makes it repeatable and measurable.
+**Status: in progress (Phase 8B). Test protocol, offline analysis, drive records in the recorder, the [safety review and test guide](test-runs/phase-8b-wp2-safety-tests.md) and the [baseline sheet](test-runs/phase-8b-baseline.md) are done; the ATS tests are not run.** Starting point: one successful live lap at 10 km/h ([live-tests.md](live-tests.md)). Phase 7 is that first live drive; Phase 8 makes it repeatable and measurable.
 
 ## Goal
 

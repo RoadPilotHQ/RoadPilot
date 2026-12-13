@@ -24,6 +24,17 @@ pub enum PipeState {
 }
 
 /// Selects live output and reports what the port did. Live output is **off** at every start.
+impl PipeState {
+    pub fn code(self) -> &'static str {
+        match self {
+            PipeState::Idle => "idle",
+            PipeState::Connected => "connected",
+            PipeState::Unavailable => "unavailable",
+            PipeState::Failed => "failed",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct OutputSwitch {
     live: AtomicBool,

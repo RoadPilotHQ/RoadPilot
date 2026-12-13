@@ -108,19 +108,55 @@ function sample(record) {
 
 /**
  * The drives of a recording: each from the supervisor's change to Active until it left that
- * state (or the recording ended), with the frames and commands of that time.
+ * state (or the recording ended), with the frames, commands and, from format 5, the
+ * controller's own records of that time.
  */
 export function drives(records) {
   const found = []
   let open = null
+  // Given to the controller before a drive.
+  let route = null
+  let settings = null
+  let started = null
   for (const record of records) {
+    const t = record.monoUs / 1e6
     if (record.type === 'frame' && open) open.frames.push(sample(record))
+    if (record.type === 'drive') {
+      if (record.event === 'route') {
+        route = record.points ? { kind: record.kind, points: record.points } : null
+        if (open) open.routeChanged = true
+      } else if (record.event === 'settings') {
+        settings = record.settings
+        if (open) open.settingsChanged = true
+      } else if (record.event === 'started') {
+        started = record
+        if (open) Object.assign(open, { settings: record.settings, live: record.live })
+      } else if (record.event === 'step' && open) {
+        open.steps.push({ t, ...record })
+      } else if (record.event === 'emergency' && open) {
+        open.emergency = true
+      }
+    }
     if (record.type !== 'control') continue
     const entry = record.entry ?? {}
-    const t = record.monoUs / 1e6
     if (entry.event === 'transition') {
       if (entry.to === 'active') {
-        open = { startS: t, endS: null, endState: null, endReason: null, frames: [], commands: [] }
+        open = {
+          startS: t,
+          endS: null,
+          endState: null,
+          endReason: null,
+          frames: [],
+          commands: [],
+          steps: [],
+          route,
+          routeChanged: false,
+          settings: started?.settings ?? settings,
+          settingsChanged: false,
+          live: started?.live ?? null,
+          emergency: false,
+        }
+        started = null
         found.push(open)
       } else if (open) {
         const reason = entry.reason ?? {}
@@ -134,6 +170,39 @@ export function drives(records) {
     }
   }
   return found
+}
+
+/**
+ * Why a drive ended: the controller's own reason if it had one, else what the supervisor
+ * states. `released` is a disarm without either, as from _Release controls now_.
+ */
+export function ending(drive) {
+  const last = drive.steps[drive.steps.length - 1]
+  if (drive.endState === null) return 'recordingEnded'
+  if (drive.endReason !== 'manualDisarm') return drive.endReason
+  if (!drive.steps.length) return null
+  return last.stop ?? (drive.emergency ? 'emergency' : 'released')
+}
+
+/** What the controller itself recorded of a drive (format 5); `null` before. */
+function controllerMeasures(steps) {
+  if (!steps.length) return null
+  const last = steps[steps.length - 1]
+  const moving = steps.filter((s) => Math.abs(s.speedMps) >= STANDING_MPS)
+  const pipes = [...new Set(steps.map((s) => s.pipe))]
+  return {
+    steps: steps.length,
+    offsetM: spread(moving.map((s) => s.offsetM)),
+    targetKmhMax: Math.max(...steps.map((s) => s.targetMps * 3.6)),
+    endAlongM: last.alongM,
+    routeLengthM: last.lengthM,
+    throttleMax: Math.max(...steps.map((s) => s.throttle)),
+    brakeMax: Math.max(...steps.map((s) => s.brake)),
+    liveThroughout: steps.every((s) => s.live),
+    pipe: pipes,
+    // Taken by the input pipe during the drive. Not proof that the game applied them.
+    pipeWrites: last.pipeWrites - steps[0].pipeWrites,
+  }
 }
 
 /** Acceleration over at least `ACCEL_WINDOW_S`, m/s². */
@@ -313,6 +382,7 @@ export function analyze(text, options = {}) {
     if (event && event !== 'message') events[event] = (events[event] ?? 0) + 1
   }
   const driven = drives(records)
+  const driveRecords = records.filter((r) => r.type === 'drive')
   return {
     recording: {
       formatVersion: start?.formatVersion ?? null,
@@ -326,12 +396,27 @@ export function analyze(text, options = {}) {
       sequenceGaps: frames.filter((f) => f.sequenceGap).length,
       events,
     },
-    drives: driven.map((d) => ({
-      durationS: d.endS === null ? null : d.endS - d.startS,
-      endState: d.endState,
-      endReason: d.endReason,
-      measures: measure(d.frames, d.commands, options),
-    })),
+    refusedStarts: driveRecords.filter((r) => r.event === 'refused').map((r) => r.reason),
+    emergencyStops: driveRecords.filter((r) => r.event === 'emergency').length,
+    drives: driven.map((d) => {
+      // Given options win; otherwise what the recording says.
+      const path =
+        options.path ?? (d.route ? lapPath(d.route.points, d.route.kind === 'lap') : null)
+      const targetKmh = options.targetKmh ?? d.settings?.targetKmh ?? null
+      return {
+        durationS: d.endS === null ? null : d.endS - d.startS,
+        endState: d.endState,
+        endReason: d.endReason,
+        ending: ending(d),
+        live: d.live,
+        settings: d.settings,
+        settingsChanged: d.settingsChanged,
+        route: d.route && { kind: d.route.kind, points: d.route.points.length },
+        routeChanged: d.routeChanged,
+        controller: controllerMeasures(d.steps),
+        measures: measure(d.frames, d.commands, { path, targetKmh }),
+      }
+    }),
     // Without a drive by the controller, the frames are only the player's own driving.
     wholeRecording: driven.length ? null : measure(frames.map(sample), [], options),
   }

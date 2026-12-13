@@ -15,7 +15,7 @@ use crate::control::status::{ControlStatus, FreshnessCode, StateCode};
 use crate::control::vehicle::VehicleState;
 use pilot::{Observation, Phase, Pilot, Stop, Telemetry};
 use serde::Serialize;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 use takeover::SteeringMonitor;
 
@@ -114,6 +114,74 @@ pub struct EmergencyRecord {
     pub outcome: StopOutcome,
 }
 
+/// The settings as a diagnostic record states them.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsRecord {
+    pub target_kmh: f32,
+    pub lane_offset_m: f32,
+    pub max_accel_mps2: f32,
+    pub max_throttle: f32,
+}
+
+impl From<pilot::Settings> for SettingsRecord {
+    fn from(s: pilot::Settings) -> Self {
+        Self {
+            target_kmh: s.target_mps * 3.6,
+            lane_offset_m: s.lane_offset_m,
+            max_accel_mps2: s.max_accel_mps2,
+            max_throttle: s.max_throttle,
+        }
+    }
+}
+
+/// What a drive was given and what it did, for diagnostics only: nothing here is read back
+/// by control.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(
+    tag = "event",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DriveRecord {
+    /// The route given to the controller: `lap` (closed), `driven`, `planned` or `none`.
+    Route {
+        kind: &'static str,
+        points: Option<Vec<[f32; 2]>>,
+    },
+    Settings {
+        settings: SettingsRecord,
+    },
+    /// Live output was enabled or disabled.
+    Output {
+        live: bool,
+    },
+    /// A drive was activated.
+    Started {
+        settings: SettingsRecord,
+        live: bool,
+    },
+    /// An activation the controller refused.
+    Refused {
+        reason: Stop,
+    },
+    /// One control tick of a drive. `pipeWrites` counts the messages the input pipe has taken
+    /// since RoadPilot started; it does not say that the game applied them.
+    Step {
+        #[serde(flatten)]
+        telemetry: pilot::Telemetry,
+        live: bool,
+        pipe: &'static str,
+        pipe_writes: u64,
+    },
+    Emergency {
+        live: bool,
+    },
+}
+
+/// Takes the records. Called from the control loop, so it must never wait.
+pub type DriveObserver = Arc<dyn Fn(DriveRecord) + Send + Sync>;
+
 /// Shared by the application commands and the control loop.
 #[derive(Clone, Default)]
 pub struct Driving {
@@ -121,6 +189,7 @@ pub struct Driving {
     pub output: Arc<OutputSwitch>,
     pub steering: Arc<SteeringMonitor>,
     emergency: Arc<Mutex<Option<(Instant, EmergencyRecord)>>>,
+    observer: Arc<OnceLock<DriveObserver>>,
     /// Simulation tests only: drive without selecting live output, so nothing is written.
     #[cfg(test)]
     unsent: Arc<std::sync::atomic::AtomicBool>,
@@ -129,6 +198,21 @@ pub struct Driving {
 impl Driving {
     pub fn pilot(&self) -> MutexGuard<'_, Pilot> {
         self.pilot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Gives the drive records to `observer`; only the first one set counts.
+    pub fn observe(&self, observer: DriveObserver) {
+        let _ = self.observer.set(observer);
+    }
+
+    pub fn observed(&self) -> bool {
+        self.observer.get().is_some()
+    }
+
+    pub fn note(&self, record: DriveRecord) {
+        if let Some(observer) = self.observer.get() {
+            observer(record);
+        }
     }
 
     /// Whether a drive may be computed: only with live output selected.
@@ -149,6 +233,9 @@ impl Driving {
     /// Notes an emergency stop before it is carried out, so that the restart hold applies at
     /// once. Returns its number.
     pub fn emergency_pressed(&self) -> u64 {
+        self.note(DriveRecord::Emergency {
+            live: self.output.is_live(),
+        });
         let mut last = self.emergency();
         let count = last.map_or(0, |(_, record)| record.count) + 1;
         *last = Some((
@@ -236,6 +323,14 @@ impl RequestSource for Source {
             })
         };
         self.done = pilot.wants_disarm();
+        let telemetry = pilot.telemetry();
+        drop(pilot);
+        self.driving.note(DriveRecord::Step {
+            telemetry,
+            live: self.driving.output.is_live(),
+            pipe: self.driving.output.pipe().code(),
+            pipe_writes: self.driving.output.written(),
+        });
         self.last
     }
 
@@ -254,22 +349,31 @@ impl RequestSource for Source {
         } else {
             None
         };
-        let accepted = {
+        let refusal = {
             let mut pilot = self.driving.pilot();
             pilot.refusal = held_back.or_else(|| pilot.engage_check(&observation(state)).err());
-            pilot.refusal.is_none()
+            pilot.refusal
         };
-        if accepted {
-            steering.clear();
+        match refusal {
+            None => steering.clear(),
+            Some(reason) => self.driving.note(DriveRecord::Refused { reason }),
         }
-        accepted
+        refusal.is_none()
     }
 
     fn activated(&mut self) {
         // A request of an earlier drive must never stand in for the first one of this drive.
         self.last = IDLE;
-        self.driving.pilot().reset();
+        let settings = {
+            let mut pilot = self.driving.pilot();
+            pilot.reset();
+            pilot.settings().into()
+        };
         self.done = false;
+        self.driving.note(DriveRecord::Started {
+            settings,
+            live: self.driving.output.is_live(),
+        });
     }
 
     fn wants_disarm(&self) -> bool {
@@ -299,12 +403,13 @@ mod tests {
     use super::*;
     use crate::control::gate::live::PipePort;
     use crate::control::gate::{self, GateDriver};
-    use crate::control::log::ControlLog;
+    use crate::control::log::{ControlLog, LogObserver};
     use crate::control::sender::{ControlCore, CoreConfig, GateAttachment};
     use crate::control::sink::DryRunSink;
     use crate::control::supervisor::{Command, State};
     use crate::control::vehicle::test_support::{RECEIVED_QPC, slow_frame};
     use crate::control::watchdog::{Heartbeat, SUPERVISOR_TIMEOUT, Watchdog};
+    use crate::diagnostics::recorder::Recorder;
     use roadpilot_telemetry_client::{ReceivedTelemetryFrame, TelemetryFrame};
     use std::sync::atomic::Ordering::SeqCst;
     use std::time::Duration;
@@ -323,6 +428,12 @@ mod tests {
         keys: Keys,
         /// Changes the frames the simulated game sends.
         alter: fn(&mut TelemetryFrame),
+        /// No frames reach RoadPilot.
+        mute: bool,
+        /// Run no faster than the wall clock, for a recording with real times.
+        real_time: bool,
+        /// Also given every frame.
+        tap: Option<Box<dyn FnMut(ReceivedTelemetryFrame)>>,
     }
 
     impl Rig {
@@ -333,6 +444,10 @@ mod tests {
         }
 
         fn with_pipe(pipe: &'static str) -> Self {
+            Self::observed(pipe, None)
+        }
+
+        fn observed(pipe: &'static str, observer: Option<Arc<dyn LogObserver>>) -> Self {
             assert!(pipe.starts_with(r"\\.\pipe\roadpilot-test-"));
             let driving = Driving::default();
             driving.pilot().set_settings(pilot::Settings {
@@ -348,7 +463,7 @@ mod tests {
             let mut core = ControlCore::dry_run(
                 CoreConfig::default(),
                 driving.source(),
-                ControlLog::with_observer(t0, None),
+                ControlLog::with_observer(t0, observer),
                 watchdog.link(),
                 t0,
             );
@@ -370,6 +485,9 @@ mod tests {
                 seq: 0,
                 keys: Keys::default(),
                 alter: |_| {},
+                mute: false,
+                real_time: false,
+                tap: None,
             }
         }
 
@@ -384,7 +502,10 @@ mod tests {
                 if self.ms.is_multiple_of(20) {
                     self.watchdog.liveness().beat(now);
                 }
-                if self.ms.is_multiple_of(16) {
+                if self.real_time {
+                    std::thread::sleep(now.saturating_duration_since(Instant::now()));
+                }
+                if self.ms.is_multiple_of(16) && !self.mute {
                     self.seq += 1;
                     let mut frame = slow_frame(7, self.seq, self.ms * 1_000);
                     // The player's feet are off the pedals.
@@ -396,6 +517,9 @@ mod tests {
                         received_at: now,
                         received_qpc: RECEIVED_QPC,
                     };
+                    if let Some(tap) = self.tap.as_mut() {
+                        tap(received.clone());
+                    }
                     self.core.on_frame(&received, now);
                 }
                 if self.ms.is_multiple_of(40) {
@@ -956,6 +1080,203 @@ mod tests {
         let r = source.next_request(&standing_state());
         assert_eq!((r.steering, r.throttle, r.brake), (None, 0.0, 0.0));
         assert!(source.wants_disarm());
+    }
+
+    /// Nothing more is sent, and the last message released every axis.
+    async fn assert_released_on_the_wire(server: &mut NamedPipeServer, rig: &mut Rig) {
+        let written = rig.driving.output.written();
+        rig.run(1_000);
+        assert_eq!(rig.driving.output.written(), written, "nothing follows");
+        let last = *received(server, rig).await.last().unwrap();
+        assert!(!last.enabled, "{last:?}");
+        assert_eq!((last.throttle, last.brake, last.steering), (0.0, 0.0, 0.0));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_emergency_stop_ends_released_and_needs_a_new_start() {
+        let (mut server, mut rig) = live_on_test_pipe(r"\\.\pipe\roadpilot-test-sos-end");
+        let number = rig.driving.emergency_pressed();
+        assert!(request_stop(
+            &rig.driving,
+            &rig.core.status(rig.now()),
+            true
+        ));
+        rig.driving.emergency_done(number, StopOutcome::Braking);
+        rig.run(200);
+        assert_eq!(rig.core.state(), State::Active, "braking while it moves");
+        rig.alter = |f| f.truck.as_mut().unwrap().speed_mps = Some(0.0);
+        rig.run(200);
+        assert_eq!(rig.core.state(), State::Disabled);
+        assert!(rig.driving.output.is_live(), "the choice stays");
+        // Only a new Arm and Activate by the player, and not within the hold.
+        assert!(rig.command(Command::Arm));
+        assert!(!rig.command(Command::Activate));
+        assert_eq!(rig.driving.pilot().refusal, Some(Stop::JustStopped));
+        assert!(rig.command(Command::Disarm));
+        assert_released_on_the_wire(&mut server, &mut rig).await;
+        assert_eq!(rig.core.state(), State::Disabled);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn lost_telemetry_releases_on_the_wire_and_nothing_resumes() {
+        let (mut server, mut rig) = live_on_test_pipe(r"\\.\pipe\roadpilot-test-stale");
+        rig.mute = true;
+        rig.run(400);
+        assert_eq!(rig.core.state(), State::Fault);
+        let written = rig.driving.output.written();
+        rig.mute = false;
+        rig.run(1_000);
+        assert_eq!(
+            rig.core.state(),
+            State::Fault,
+            "frames alone change nothing"
+        );
+        assert_eq!(rig.driving.output.written(), written);
+        assert!(!rig.command(Command::Activate));
+        assert_released_on_the_wire(&mut server, &mut rig).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_lost_frame_channel_releases_on_the_wire() {
+        let (mut server, mut rig) = live_on_test_pipe(r"\\.\pipe\roadpilot-test-feed");
+        rig.mute = true;
+        rig.core.note_feed(false, rig.now());
+        rig.run(200);
+        assert_eq!(rig.core.state(), State::Fault);
+        assert_released_on_the_wire(&mut server, &mut rig).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn releasing_the_controls_and_closing_the_application_release_on_the_wire() {
+        for (name, shutdown) in [
+            (r"\\.\pipe\roadpilot-test-release", false),
+            (r"\\.\pipe\roadpilot-test-exit", true),
+        ] {
+            let (mut server, mut rig) = live_on_test_pipe(name);
+            if shutdown {
+                rig.core.shutdown(rig.now());
+            } else {
+                assert!(rig.command(Command::Disarm));
+            }
+            rig.run(48);
+            assert_eq!(rig.core.state(), State::Disabled);
+            assert_released_on_the_wire(&mut server, &mut rig).await;
+        }
+    }
+
+    /// Drives west at 3 m/s from x = 100 and stands at x = 82.5.
+    fn up_to_the_end(f: &mut TelemetryFrame) {
+        let seconds = f.simulation_time_us.unwrap() as f64 / 1e6;
+        let x = 100.0 - 3.0 * (seconds - 0.2).max(0.0);
+        f.placement.as_mut().unwrap().x = x.max(82.5);
+        if x <= 82.5 {
+            f.truck.as_mut().unwrap().speed_mps = Some(0.0);
+        }
+    }
+
+    /// Live on a test pipe along a route that ends 20 m ahead.
+    fn drive_to_the_end(rig: &mut Rig) {
+        rig.driving
+            .pilot()
+            .set_path(pilot::Path::driven([[110.0, -50.0], [80.0, -50.0]]));
+        prove(&rig.driving.steering);
+        rig.driving.output.set_live(true);
+        rig.alter = up_to_the_end;
+        rig.run(200);
+        assert!(rig.command(Command::Arm));
+        assert!(rig.command(Command::Activate));
+        rig.run(7_000);
+    }
+
+    fn test_pipe(name: &str) -> NamedPipeServer {
+        ServerOptions::new()
+            .pipe_mode(PipeMode::Message)
+            .access_outbound(false)
+            .in_buffer_size(1 << 20)
+            .create(name)
+            .unwrap()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn arriving_brakes_releases_and_shows_ready() {
+        let name = r"\\.\pipe\roadpilot-test-arrive";
+        let mut server = test_pipe(name);
+        let mut rig = Rig::with_pipe(name);
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let seen = records.clone();
+        rig.driving
+            .observe(Arc::new(move |r| seen.lock().unwrap().push(r)));
+        drive_to_the_end(&mut rig);
+        let t = rig.driving.pilot().telemetry();
+        assert_eq!(t.stop, Some(Stop::Arrived), "{t:?}");
+        assert_eq!(rig.core.state(), State::Disabled);
+        assert_eq!(
+            driving_state(&rig.core.status(rig.now()), true, &t),
+            DrivingState::Ready
+        );
+        assert_released_on_the_wire(&mut server, &mut rig).await;
+
+        // What a recording gets: the start, every tick and why it ended.
+        let records = records.lock().unwrap();
+        assert!(matches!(
+            records.first(),
+            Some(DriveRecord::Started { live: true, settings }) if settings.target_kmh > 14.0
+        ));
+        let Some(DriveRecord::Step {
+            telemetry,
+            pipe_writes,
+            ..
+        }) = records.last()
+        else {
+            panic!("{:?}", records.last());
+        };
+        assert_eq!(telemetry.stop, Some(Stop::Arrived));
+        assert!(*pipe_writes > 0);
+        let step = serde_json::to_value(records.last()).unwrap();
+        for key in [
+            "stop",
+            "targetMps",
+            "speedMps",
+            "steering",
+            "throttle",
+            "brake",
+            "offsetM",
+            "alongM",
+            "lengthM",
+            "live",
+            "pipe",
+            "pipeWrites",
+        ] {
+            assert!(step.get(key).is_some(), "{key} in {step}");
+        }
+        assert_eq!(step["event"], "step");
+        assert_eq!(step["stop"], "arrived");
+    }
+
+    /// Writes a recording of a simulated drive to `ROADPILOT_SIMULATED_RECORDING`, to check
+    /// `tools/drive-analysis` against the real format. Simulation, not an ATS drive.
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "writes a file and runs in real time"]
+    async fn write_a_recording_of_a_simulated_drive() {
+        let path = std::env::var("ROADPILOT_SIMULATED_RECORDING").unwrap();
+        let name = r"\\.\pipe\roadpilot-test-recording";
+        let _server = test_pipe(name);
+        let recorder = Recorder::create(std::path::Path::new(&path)).unwrap();
+        let mut rig = Rig::observed(name, Some(recorder.control_observer()));
+        rig.driving.observe(recorder.drive_observer());
+        rig.driving.note(DriveRecord::Route {
+            kind: "driven",
+            points: Some(vec![[110.0, -50.0], [80.0, -50.0]]),
+        });
+        rig.tap = Some(Box::new(recorder.frame_input()));
+        rig.real_time = true;
+        rig.t0 = Instant::now();
+        drive_to_the_end(&mut rig);
+        assert!(
+            recorder
+                .finish(Duration::from_secs(5))
+                .is_some_and(|s| s.complete)
+        );
     }
 
     #[test]

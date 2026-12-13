@@ -1811,6 +1811,17 @@ mod tests {
     }
 
     #[test]
+    fn a_start_with_the_parking_brake_on_is_refused() {
+        let p = on_lap();
+        let mut o = Truck::at(0.0, 0.0, 0.0).o;
+        o.parking_brake = true;
+        assert_eq!(p.engage_check(&o), Err(Stop::ParkingBrake));
+        o.parking_brake = false;
+        o.speed_mps = -1.0;
+        assert_eq!(p.engage_check(&o), Err(Stop::Reversing));
+    }
+
+    #[test]
     fn no_drive_begins_at_the_end_of_a_route() {
         let end = Truck::at(0.0, -297.0, 0.0).o;
         for path in [Path::new, Path::driven] {

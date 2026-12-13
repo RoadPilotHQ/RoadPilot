@@ -139,6 +139,57 @@ test('the measures of a known drive', () => {
   close(m.stop.hardestLast3sMps2, -1, 0.01, 'stop')
 })
 
+test('format 5 records give route, settings and why the drive ended', () => {
+  const drive = (event, more = {}) => line({ type: 'drive', monoUs: 0, event, ...more })
+  const step = (stop, pipeWrites) =>
+    drive('step', {
+      stop,
+      targetMps: 5,
+      speedMps: 4,
+      steering: 0,
+      throttle: 0.2,
+      brake: 0,
+      offsetM: 0.4,
+      alongM: 90,
+      lengthM: 100,
+      live: true,
+      pipe: 'connected',
+      pipeWrites,
+    })
+  const lines = recording().split('\n')
+  const settings = { targetKmh: 18, laneOffsetM: 0, maxAccelMps2: 0.5, maxThrottle: 0.4 }
+  lines.splice(
+    1,
+    0,
+    drive('refused', { reason: 'notAtLapStart' }),
+    drive('route', {
+      kind: 'driven',
+      points: [
+        [0, 0],
+        [0, -100],
+      ],
+    }),
+  )
+  // After the transition to Active, as the application writes them.
+  lines.splice(4, 0, drive('started', { settings, live: true }), step(null, 10))
+  lines.splice(-2, 0, step('arrived', 60))
+  const report = analyze(lines.join('\n'))
+  assert.deepEqual(report.refusedStarts, ['notAtLapStart'])
+  const [d] = report.drives
+  assert.equal(d.ending, 'arrived')
+  assert.equal(d.live, true)
+  assert.deepEqual(d.route, { kind: 'driven', points: 2 })
+  assert.equal(d.controller.pipeWrites, 50)
+  close(d.controller.offsetM.max, 0.4, 1e-9, 'controller offset')
+  // Route and target come from the recording without any option.
+  close(d.measures.route.deviationM.mean, 0.5, 1e-9, 'deviation')
+  close(d.measures.speed.againstTarget.overshootKmh, 0, 1e-6, 'overshoot')
+})
+
+test('an older recording cannot say why a released drive ended', () => {
+  assert.equal(analyze(recording()).drives[0].ending, null)
+})
+
 test('a recording without a drive reports only the driving in it', () => {
   const frames = recording()
     .split('\n')

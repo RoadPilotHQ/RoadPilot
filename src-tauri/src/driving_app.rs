@@ -2,18 +2,19 @@
 //! (`control_arm`, `control_activate`, `control_disarm`); these configure the controller,
 //! select the output and request a controlled or emergency stop.
 
-use crate::control::gate::live::PipeState;
 use crate::control::status::StateCode;
 use crate::control::supervisor::Command;
 use crate::control_app::{ControlSlot, OutcomeCode};
 use crate::driving::devices::DeviceStatus;
 use crate::driving::pilot::{Path, Settings, Stop, Telemetry};
 use crate::driving::{
-    Driving, DrivingState, EmergencyRecord, MAX_LANE_OFFSET_M, MAX_TARGET_KMH, MIN_TARGET_KMH,
-    StopOutcome, driving_state, request_stop,
+    DriveRecord, Driving, DrivingState, EmergencyRecord, MAX_LANE_OFFSET_M, MAX_TARGET_KMH,
+    MIN_TARGET_KMH, StopOutcome, driving_state, request_stop,
 };
 use serde::Serialize;
 use std::time::Instant;
+
+type MakePath = fn(Vec<[f32; 2]>) -> Option<Path>;
 
 /// Longest route accepted, in points.
 const MAX_ROUTE_POINTS: usize = 200_000;
@@ -66,12 +67,7 @@ fn status_of(driving: &Driving, slot: &ControlSlot) -> DrivingStatus {
         state: driving_state(&control, has_route, &telemetry),
         live: driving.output.is_live(),
         start_refusal,
-        pipe: match driving.output.pipe() {
-            PipeState::Idle => "idle",
-            PipeState::Connected => "connected",
-            PipeState::Unavailable => "unavailable",
-            PipeState::Failed => "failed",
-        },
+        pipe: driving.output.pipe().code(),
         messages_written: driving.output.written(),
         has_route,
         target_kmh: settings.target_mps * 3.6,
@@ -118,12 +114,20 @@ pub fn driving_configure(
     {
         return Err("values must be finite".into());
     }
-    driving.pilot().set_settings(Settings {
+    let settings = Settings {
         target_mps: target_kmh.clamp(MIN_TARGET_KMH, MAX_TARGET_KMH) / 3.6,
         lane_offset_m: lane_offset_m.clamp(-MAX_LANE_OFFSET_M, MAX_LANE_OFFSET_M),
         // Bounded by the controller itself.
         max_accel_mps2,
         max_throttle,
+    };
+    let applied = {
+        let mut pilot = driving.pilot();
+        pilot.set_settings(settings);
+        pilot.settings()
+    };
+    driving.note(DriveRecord::Settings {
+        settings: applied.into(),
     });
     Ok(())
 }
@@ -137,11 +141,12 @@ pub fn driving_set_route(
     driven: Option<bool>,
     closed: Option<bool>,
 ) -> Result<(), String> {
-    let new = match (driven, closed) {
-        (Some(true), Some(true)) => Path::lap,
-        (Some(true), _) => Path::driven,
-        _ => Path::new,
+    let (kind, new): (_, MakePath) = match (driven, closed) {
+        (Some(true), Some(true)) => ("lap", Path::lap),
+        (Some(true), _) => ("driven", Path::driven),
+        _ => ("planned", Path::new),
     };
+    let recorded = driving.observed().then(|| points.clone()).flatten();
     let path = match points {
         Some(p) if p.len() > MAX_ROUTE_POINTS => return Err("route too long".into()),
         Some(p) => match new(p) {
@@ -154,7 +159,12 @@ pub fn driving_set_route(
         },
         None => None,
     };
+    let accepted = path.is_some();
     driving.pilot().set_path(path);
+    driving.note(DriveRecord::Route {
+        kind: if accepted { kind } else { "none" },
+        points: recorded.filter(|_| accepted),
+    });
     Ok(())
 }
 
@@ -176,6 +186,7 @@ pub fn driving_set_live(
         );
     }
     driving.output.set_live(live);
+    driving.note(DriveRecord::Output { live });
     Ok(())
 }
 

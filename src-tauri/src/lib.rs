@@ -111,6 +111,9 @@ pub fn run() {
             if let Err(error) = driving.steering.clone().spawn() {
                 eprintln!("RoadPilot: steering takeover detection not started: {error}");
             }
+            if let Some(recorder) = recorder.as_ref() {
+                driving.observe(recorder.drive_observer());
+            }
             let control = ControlSlot::with_output(driving.output.clone());
             let emitter = app.handle().clone();
             if let Err(error) = control.start_observed(

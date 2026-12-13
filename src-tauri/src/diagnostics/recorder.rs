@@ -25,6 +25,9 @@
 //!   QPC), end of the work, status built and published, the time at the log mutex and the
 //!   status mutex, and the durations between them; `late` marks ticks more than 10 ms late.
 //! * `feed`: the frame channel was attached, lost or replaced (pipe server restart).
+//! * `drive`: what the driving controller was given and did: route, settings, live output,
+//!   start or refusal, every tick's state (target and truck speed, offset, progress, requests,
+//!   stop reason, pipe writes) and emergency stops. Format 5.
 //! * `loss`: queue overflows or failed writes since the previous loss record, with totals.
 //! * `end`: last line; how many records were queued, written, lost to a full queue, lost to
 //!   write errors or rejected after the stop, and whether the recording is complete.
@@ -57,6 +60,7 @@ use crate::control::runtime::FrameSource;
 use crate::control::schedule::LATE_AFTER;
 use crate::control::status::{LogEntryDto, freshness};
 use crate::control::timing::TickDiagnostics;
+use crate::driving::{DriveObserver, DriveRecord};
 use crate::platform;
 use roadpilot_telemetry_client::{PluginState, ReceivedTelemetryFrame};
 use serde_json::{Value, json};
@@ -74,7 +78,7 @@ pub const ENV_VAR: &str = "ROADPILOT_TELEMETRY_RECORD";
 /// 1: initial format. 2: frames add `receivedQpc` and `timing`. 3: `tick` lines (diagnostics of
 /// every control tick). 4: `control` lines of category `simAhead` (hits of the simulation-time
 /// shadow check, R7); the epoch cause `backlog` is replaced by `latencyBacklog`.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 /// Records the queue holds before it overflows: about 4 minutes of 60 Hz frames.
 pub const QUEUE_CAPACITY: usize = 16_384;
 /// How long [`Recorder::finish`] waits for the queue to be written out.
@@ -104,13 +108,18 @@ enum Item {
         at: Instant,
         attached: bool,
     },
+    /// Counted as a control record.
+    Drive {
+        at: Instant,
+        record: DriveRecord,
+    },
 }
 
 impl Item {
     fn kind(&self) -> Kind {
         match self {
             Item::Frame { .. } => Kind::Frame,
-            Item::Control { .. } => Kind::Control,
+            Item::Control { .. } | Item::Drive { .. } => Kind::Control,
             Item::Feed { .. } => Kind::Feed,
         }
     }
@@ -426,6 +435,11 @@ impl<W: Write> Writer<W> {
                 observed_at,
                 record,
             } => self.stamp(control_json(record), "control", observed_at),
+            Item::Drive { at, record } => self.stamp(
+                serde_json::to_value(record).unwrap_or_else(|_| json!({})),
+                "drive",
+                at,
+            ),
             Item::Feed { at, attached } => self.stamp(
                 json!({ "event": if attached { "attached" } else { "lost" } }),
                 "feed",
@@ -797,6 +811,29 @@ impl Recorder {
         Arc::new(self.sink.clone())
     }
 
+    /// The observer to give the driving controller.
+    pub fn drive_observer(&self) -> DriveObserver {
+        let sink = self.sink.clone();
+        Arc::new(move |record| {
+            sink.push(Item::Drive {
+                at: Instant::now(),
+                record,
+            });
+        })
+    }
+
+    /// Tests only: records frames as the observer thread would.
+    #[cfg(test)]
+    pub(crate) fn frame_input(&self) -> impl FnMut(ReceivedTelemetryFrame) + use<> {
+        let (tx, mut rx) = watch::channel(None);
+        let mut tracker = FrameTracker::default();
+        let sink = self.sink.clone();
+        move |received| {
+            tx.send_replace(Some(received));
+            tracker.record(&mut rx, &sink);
+        }
+    }
+
     /// Starts observing the frames of `source` on a dedicated thread. Once only.
     pub fn observe_frames(&mut self, source: impl FrameSource) -> io::Result<()> {
         if self.frames.is_some() {
@@ -1124,7 +1161,7 @@ mod tests {
         );
         assert_eq!(frames[2]["timing"]["valid"], false);
         assert_eq!(frames[2]["timing"]["error"], "Missing(Produced)");
-        assert_eq!(lines[0]["formatVersion"], 4);
+        assert_eq!(lines[0]["formatVersion"], 5);
     }
 
     #[test]
@@ -1155,7 +1192,7 @@ mod tests {
         log.tick_diagnostics(tick(14_600));
         recorder.finish(FINISH_TIMEOUT).unwrap();
         let lines = out.lines();
-        assert_eq!(lines[0]["formatVersion"], 4);
+        assert_eq!(lines[0]["formatVersion"], 5);
         let ticks = of_type(&lines, "tick");
         assert_eq!(ticks.len(), 2);
         let late = ticks[1];
@@ -1196,8 +1233,8 @@ mod tests {
         recorder.finish(FINISH_TIMEOUT).unwrap();
 
         let lines = out.lines();
-        assert_eq!(lines[0]["formatVersion"], 4);
-        assert_eq!(FORMAT_VERSION, 4);
+        assert_eq!(lines[0]["formatVersion"], 5);
+        assert_eq!(FORMAT_VERSION, 5);
         let control = of_type(&lines, "control");
         let hits: Vec<(i64, u64)> = control
             .iter()
@@ -1286,6 +1323,22 @@ mod tests {
     }
 
     // ---- losses ----
+
+    #[test]
+    fn a_drive_record_is_a_drive_line_counted_as_control() {
+        let out = Output::default();
+        let recorder = Recorder::with_output(out.clone(), 16, Duration::from_millis(1)).unwrap();
+        recorder.drive_observer()(DriveRecord::Refused {
+            reason: crate::driving::pilot::Stop::NotAtLapStart,
+        });
+        let summary = recorder.finish(Duration::from_secs(5)).unwrap();
+        assert_eq!(summary.written.control, 1);
+        let lines = out.lines();
+        let drive = of_type(&lines, "drive")[0];
+        assert_eq!(drive["event"], "refused");
+        assert_eq!(drive["reason"], "notAtLapStart");
+        assert!(drive["monoUs"].is_i64());
+    }
 
     #[test]
     fn a_full_queue_drops_without_blocking_and_reports_the_loss() {

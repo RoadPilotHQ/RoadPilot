@@ -23,7 +23,7 @@ Offline measures of a drive from a [diagnostic recording](telemetry.md#diagnosti
    node tools/drive-analysis/cli.mjs report <recording.jsonl> --laps <laps.json> --lap <id> --target 10
    ```
 
-`--target` is the target speed you set; the recording does not hold it. The output is JSON: one entry per drive (from the supervisor's change to Active until it left it), or, without a drive, `wholeRecording`. The whole file is read at once, which limits it to roughly 500 MB.
+A recording of format 5 holds the route and the target speed; `--laps`, `--lap` and `--target` are needed only for older ones, and override the recording. The output is JSON: one entry per drive (from the supervisor's change to Active until it left it), or, without a drive, `wholeRecording`. The whole file is read at once, which limits it to roughly 500 MB.
 
 ## Measures
 
@@ -43,14 +43,23 @@ Offline measures of a drive from a [diagnostic recording](telemetry.md#diagnosti
 | `startToMovingS`, `stop.hardestLast3sMps2`     | Time from the start to moving; hardest deceleration in the last 3 s before rest                        |
 | `recording.complete`, `sequenceGaps`, `events` | Whether the file is whole, frames the recorder did not see, and control events                         |
 
+## What a command's record proves
+
+| Stage                             | Recorded as                    | Meaning                                                                   |
+| --------------------------------- | ------------------------------ | ------------------------------------------------------------------------- |
+| Generated                         | a `message` record             | The command was built and encoded                                         |
+| Handed to the gate                | `delivery: handedToGate`       | Given to the output thread, with live output                              |
+| Taken by the pipe                 | `pipeWrites` in `step` records | The pipe accepted the bytes. A running total, not tied to single commands |
+| Applied by the plugin or the game | **not recorded**               | The pipe is one-way; only the truck's telemetry shows the effect          |
+
 ## Limits of the data
 
-- **The reason a drive ended is not recorded.** When the controller itself releases (arrival, your braking or steering, _Stop_), the recording shows `manualDisarm` for all of them. Only safety events of the supervisor are named. Note the text on the panel on the run sheet.
-- Target speed, the four settings, the chosen lap and whether live output was on are not recorded as such. The controller's own offset, progress and target are not recorded; offset and progress are recalculated from the position and the lap, and can differ slightly from what the controller saw.
-- Whether the input plugin's pipe accepted a command is not recorded.
-- The lap is the line you drove when recording it. The deviation is from that line, not from the lane or the road, and says nothing about lane boundaries.
+- Recordings before format 5 hold no route, settings or reason: a drive the controller released itself appears only as `manualDisarm`.
+- With a planned route, the deviation is measured from the route's line, so it contains the lane offset. `controller.offsetM` is measured from the intended lane.
+- The lap is the line you drove when recording it. The deviation says nothing about lane boundaries.
 - The position is the telemetry reference point of the truck. Trailer position is not measured.
-- Recorded frames have gaps (see below), so short peaks can be missed.
+- Frames can be missing (`sequenceGaps`). In the three older driving recordings the gaps are almost all 1 to 3 frames, 99 % of intervals are under 0.08 s; the recorder keeps only the newest frame it has not yet taken. Long pauses in them are game pauses.
+- The disarm message after the last `step` is not counted in `pipeWrites`.
 - Nothing after the release is part of a drive, including any rolling of the truck.
 
 ## Existing recordings (checked 2026-12-13)
@@ -65,6 +74,6 @@ The tool was run on the real recordings of manual driving to check that it reads
 | Calibration drive (2026-11-13) | 46,389 |                    12,440 |  1,135 s |  14.2 km |        34 s |
 | FPS test 01b (2026-12-11)      | 19,724 |                     3,287 |    413 s |   5.8 km |      0.12 s |
 
-The causes of the long gaps were not examined. These are manual drives: their values say nothing about the controller.
+The long gaps are times the game was paused. These are manual drives: their values say nothing about the controller.
 
-Reading of drives (the Active sections and commands) is tested with synthetic records built after the recorder's format, not yet with a real autonomous recording.
+Reading of drives is tested with synthetic records and with a recording of a **simulated** drive written by the real recorder (`write_a_recording_of_a_simulated_drive`, run with `--ignored`), not yet with an autonomous drive in ATS. The autonomous lap of 2026-12-13 was not recorded and cannot be reconstructed.
