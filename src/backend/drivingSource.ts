@@ -5,7 +5,8 @@ import type { DrivingSettings, DrivingStatus } from '@/domain/autonomy'
 export interface DrivingBridge {
   status(): Promise<DrivingStatus>
   configure(settings: DrivingSettings): Promise<void>
-  setRoute(points: readonly (readonly [number, number])[] | null): Promise<void>
+  /** `driven`: a lap recorded from the truck, followed without the lane offset. */
+  setRoute(points: readonly (readonly [number, number])[] | null, driven: boolean): Promise<void>
   setLive(live: boolean): Promise<void>
   stop(emergency: boolean): Promise<void>
   monitorAxis(device: string, axis: number, monitored: boolean): Promise<void>
@@ -15,7 +16,7 @@ export interface DrivingBridge {
 const tauriBridge: DrivingBridge = {
   status: () => invoke<DrivingStatus>('driving_status'),
   configure: (settings) => invoke('driving_configure', { ...settings }),
-  setRoute: (points) => invoke('driving_set_route', { points }),
+  setRoute: (points, driven) => invoke('driving_set_route', { points, driven }),
   setLive: (live) => invoke('driving_set_live', { live }),
   stop: (emergency) => invoke('driving_stop', { emergency }),
   monitorAxis: (device, axis, monitored) =>

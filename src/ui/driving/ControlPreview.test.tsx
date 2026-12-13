@@ -27,14 +27,14 @@ describe('control calculation card', () => {
     }
     await send({ status: 'connected', game: 'ats', data: slow() })
     fireEvent.click(card().getByRole('button', { name: 'Raise target speed' }))
-    // Keep frames coming: the controller ignores telemetry that is not current.
-    for (let i = 0; i < 12; i++) {
+    // Keep frames coming until the result shows: the controller ignores telemetry that is not
+    // current, so waiting without frames would miss it on a busy machine.
+    const mode = () => card().getByText('Mode').nextSibling
+    for (let i = 0; i < 40 && !mode()?.textContent?.includes('Accelerate'); i++) {
       await send({ status: 'connected', game: 'ats', data: slow() })
       await new Promise((r) => setTimeout(r, 100))
     }
-    await waitFor(() =>
-      expect(card().getByText('Mode').nextSibling).toHaveTextContent('Accelerate'),
-    )
+    expect(mode()).toHaveTextContent('Accelerate')
     expect(card().getByText(/Some vehicle parameters are defaults, not measured/)).toBeVisible()
     expect(card().getByText(/not sent to the game and do not change anything/)).toBeVisible()
   })

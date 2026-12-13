@@ -120,15 +120,21 @@ pub fn driving_configure(
     Ok(())
 }
 
-/// The planned route as `[x, z]` points, or none.
+/// The route as `[x, z]` points, or none. `driven` marks a line recorded from the truck.
 #[tauri::command]
 pub fn driving_set_route(
     driving: tauri::State<'_, Driving>,
     points: Option<Vec<[f32; 2]>>,
+    driven: Option<bool>,
 ) -> Result<(), String> {
+    let new = if driven == Some(true) {
+        Path::driven
+    } else {
+        Path::new
+    };
     let path = match points {
         Some(p) if p.len() > MAX_ROUTE_POINTS => return Err("route too long".into()),
-        Some(p) => Some(Path::new(p).ok_or("route has no usable points")?),
+        Some(p) => Some(new(p).ok_or("route has no usable points")?),
         None => None,
     };
     driving.pilot().set_path(path);

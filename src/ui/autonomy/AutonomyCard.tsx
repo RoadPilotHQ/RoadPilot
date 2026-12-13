@@ -5,8 +5,10 @@ import { useDashboard } from '@/state/DashboardProvider'
 import { useDriving } from '@/state/DrivingProvider'
 import { useEmergencyShortcut } from '@/state/EmergencyShortcutProvider'
 import { useNavigation } from '@/state/NavigationProvider'
+import { useTestLap } from '@/state/TestLapProvider'
 import { Card } from '../components/controls'
 import { useVehicleFormat } from '../vehicle/format'
+import { TestLapPanel } from './TestLapPanel'
 import { EmergencyStopButton } from '../emergency/EmergencyStopButton'
 import { replyText } from '../dashboard/controlText'
 
@@ -40,6 +42,7 @@ export function AutonomyCard() {
     useDriving()
   const { guidance, position } = useNavigation()
   const shortcut = useEmergencyShortcut().status
+  const onLap = useTestLap().route !== null
   const [understood, setUnderstood] = useState(false)
 
   const controlState = control.status?.state ?? 'disabled'
@@ -198,7 +201,7 @@ export function AutonomyCard() {
           min={-6}
           max={6}
           step={0.5}
-          disabled={!status}
+          disabled={!status || onLap}
           value={status?.laneOffsetM ?? 2.5}
           onChange={(e) => configure({ ...settings, laneOffsetM: Number(e.target.value) })}
         />
@@ -227,6 +230,8 @@ export function AutonomyCard() {
           onChange={(e) => configure({ ...settings, maxThrottle: Number(e.target.value) / 100 })}
         />
       </label>
+
+      <TestLapPanel disabled={controlState !== 'disabled'} />
 
       <p className="note" data-testid="takeover-check">
         {takeover && !takeover.available

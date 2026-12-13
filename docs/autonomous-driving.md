@@ -32,6 +32,16 @@ telemetry --> control core (40 ms)  <-- route, settings (from the UI, on change)
 - `src-tauri/src/control/gate/live.rs`: the only code that writes to the plugin, and only while live output is selected.
 - The UI (`src/ui/autonomy/`) configures, starts and stops. It is not part of the control loop.
 
+## Test-track lap
+
+The route planner leads from the truck to one destination, so it cannot plan a closed lap. For a test track, record the lap instead: **Driving → Autonomous driving → Test track lap**.
+
+1. Stand at a start line with control disabled, press _Record a lap_, drive one lap yourself, forwards, and press _Finish lap_ where you began. The telemetry position is stored every 2 m; no map package is involved.
+2. Tick _Drive the recorded lap instead of the planned route_. It is never ticked at the start of the application.
+3. Stand within 8 m of the start line, facing along the lap, and press _Start driving_.
+
+The recorded line is followed as it is (the lane offset does not apply). The truck slows for curves, and stops about 3 m before the recorded end, then releases and disarms. It drives **one** lap. A recording with a position jump, reversing or less than 200 m is not saved; a curve under 13 m radius is flagged, as the steering limit cannot follow it. One lap is stored, in the application's local storage, with its game.
+
 ## Throttle and acceleration
 
 The throttle control does not work on the target speed directly but on an aimed-for speed:

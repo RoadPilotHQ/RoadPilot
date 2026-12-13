@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { createDefaultDrivingBridge, type DrivingBridge } from '@/backend/drivingSource'
 import type { DrivingSettings, DrivingStatus } from '@/domain/autonomy'
 import { useNavigation } from './NavigationProvider'
+import { useTestLap } from './TestLapProvider'
 
 /** How often the driving status is read (ms). The controller itself runs in the backend. */
 const PERIOD_MS = 250
@@ -36,10 +37,15 @@ export function DrivingProvider({
   const [error, setError] = useState<string | null>(null)
   const [stopFailed, setStopFailed] = useState(false)
 
+  // A chosen test lap takes the place of the planned route.
+  const lap = useTestLap().route
+  const points = lap ?? route?.points ?? null
+  const driven = lap !== null
+
   // The backend gets each route once, when it changes.
   useEffect(() => {
-    bridge?.setRoute(route?.points ?? null).catch((e: unknown) => setError(String(e)))
-  }, [bridge, route])
+    bridge?.setRoute(points, driven).catch((e: unknown) => setError(String(e)))
+  }, [bridge, points, driven])
 
   useEffect(() => {
     if (!bridge) return

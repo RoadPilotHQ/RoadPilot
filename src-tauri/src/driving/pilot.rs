@@ -29,6 +29,8 @@ const PLAN_DECEL: f32 = 0.9;
 /// Distance before the end of the route at which the truck aims to stand.
 const STOP_MARGIN_M: f32 = 3.0;
 const HORIZON_M: f32 = 150.0;
+/// Distance between the places of the route whose curvature limits the speed.
+const CURVE_STEP_M: f32 = 4.0;
 /// Engaging is refused further from the path than this, or turned further away.
 pub const ENGAGE_MAX_OFFSET_M: f32 = 8.0;
 pub const ENGAGE_MAX_HEADING_DEG: f32 = 35.0;
@@ -202,6 +204,9 @@ pub struct Telemetry {
 pub struct Path {
     points: Vec<[f32; 2]>,
     cumulative: Vec<f32>,
+    /// Recorded from the truck itself: it is followed as it is, without a lane offset, and may
+    /// be a lap that ends where it starts.
+    driven: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -242,6 +247,45 @@ impl Path {
         (path.points.len() >= 2).then_some(path)
     }
 
+    /// A line the truck itself has driven, such as a recorded lap.
+    pub fn driven(points: impl IntoIterator<Item = [f32; 2]>) -> Option<Self> {
+        Self::new(points).map(|path| Self {
+            driven: true,
+            ..path
+        })
+    }
+
+    /// Where a drive begins on a driven line: the first stretch within engaging distance and
+    /// heading. A lap passes its start again at its end, and the nearest point there may be the
+    /// finish.
+    fn acquire(&self, x: f32, z: f32, heading_deg: f32) -> Option<Projection> {
+        let mut best: Option<(f32, Projection)> = None;
+        for i in 1..self.points.len() {
+            let [ax, az] = self.points[i - 1];
+            let [bx, bz] = self.points[i];
+            let (dx, dz) = (bx - ax, bz - az);
+            let len = self.cumulative[i] - self.cumulative[i - 1];
+            let t = (((x - ax) * dx + (z - az) * dz) / (len * len)).clamp(0.0, 1.0);
+            let distance = (x - ax - t * dx).hypot(z - az - t * dz);
+            let heading = heading_of(dx, dz);
+            if distance <= ENGAGE_MAX_OFFSET_M
+                && wrap(heading - heading_deg).abs() <= ENGAGE_MAX_HEADING_DEG
+            {
+                if best.is_none_or(|(d, _)| distance < d) {
+                    let projection = Projection {
+                        along: self.cumulative[i - 1] + t * len,
+                        offset: (dx * (z - az) - dz * (x - ax)) / len,
+                        heading_deg: heading,
+                    };
+                    best = Some((distance, projection));
+                }
+            } else if best.is_some() {
+                break;
+            }
+        }
+        best.map(|(_, p)| p)
+    }
+
     pub fn length(&self) -> f32 {
         self.cumulative.last().copied().unwrap_or(0.0)
     }
@@ -265,6 +309,18 @@ impl Path {
             ax + t * (bx - ax) - uz * offset,
             az + t * (bz - az) + ux * offset,
         ]
+    }
+
+    /// Like [`Path::point`], but continuing straight beyond the end, so that the steering aim
+    /// does not collapse onto the last point as the truck reaches it.
+    fn aim(&self, s: f32, offset: f32) -> [f32; 2] {
+        let [x, z] = self.point(s, offset);
+        let beyond = (s - self.length()).max(0.0);
+        // The direction over the last metres, not of one possibly tiny segment.
+        let [ax, az] = self.point(self.length() - 8.0, offset);
+        let [bx, bz] = self.point(self.length(), offset);
+        let len = (bx - ax).hypot(bz - az).max(0.01);
+        [x + (bx - ax) / len * beyond, z + (bz - az) / len * beyond]
     }
 
     fn heading(&self, s: f32) -> f32 {
@@ -366,10 +422,14 @@ impl Pilot {
     /// Whether driving may be engaged from this observation.
     pub fn engage_check(&self, o: &Observation) -> Result<(), Stop> {
         let path = self.path.as_ref().ok_or(Stop::NoRoute)?;
-        let p = path
-            .project(o.x, o.z, 0.0, path.length())
-            .ok_or(Stop::NoRoute)?;
-        if (p.offset - self.settings.lane_offset_m).abs() > ENGAGE_MAX_OFFSET_M
+        let p = if path.driven {
+            path.acquire(o.x, o.z, o.heading_deg)
+                .ok_or(Stop::OffRoute)?
+        } else {
+            path.project(o.x, o.z, 0.0, path.length())
+                .ok_or(Stop::NoRoute)?
+        };
+        if (p.offset - self.lane(path)).abs() > ENGAGE_MAX_OFFSET_M
             || wrap(p.heading_deg - o.heading_deg).abs() > ENGAGE_MAX_HEADING_DEG
         {
             return Err(Stop::OffRoute);
@@ -381,6 +441,15 @@ impl Pilot {
             return Err(Stop::Reversing);
         }
         Ok(())
+    }
+
+    /// How far right of `path` to drive.
+    fn lane(&self, path: &Path) -> f32 {
+        if path.driven {
+            0.0
+        } else {
+            self.settings.lane_offset_m
+        }
     }
 
     /// Forgets everything of the previous drive; called on engaging.
@@ -471,19 +540,19 @@ impl Pilot {
         let mut along_m = 0.0;
         let mut length_m = 0.0;
 
-        let projection = self.path.as_ref().and_then(|path| {
-            let (from, to) = match self.along {
-                Some(a) => (a - 20.0, a + 60.0),
-                None => (0.0, path.length()),
-            };
-            path.project(o.x, o.z, from, to)
+        let projection = self.path.as_ref().and_then(|path| match self.along {
+            Some(a) => path.project(o.x, o.z, a - 20.0, a + 60.0),
+            None if path.driven => path
+                .acquire(o.x, o.z, o.heading_deg)
+                .or_else(|| path.project(o.x, o.z, 0.0, path.length())),
+            None => path.project(o.x, o.z, 0.0, path.length()),
         });
         // Taken out while the controller updates itself from it.
         let path = self.path.take();
         match (path.as_ref(), projection) {
             (Some(path), Some(p)) => {
                 self.along = Some(p.along);
-                let lane = self.settings.lane_offset_m;
+                let lane = self.lane(path);
                 offset_m = p.offset - lane;
                 along_m = p.along;
                 length_m = path.length();
@@ -493,7 +562,7 @@ impl Pilot {
 
                 // Pure pursuit towards a point ahead on the shifted path.
                 let lookahead = MIN_LOOKAHEAD_M.max(speed * LOOKAHEAD_S);
-                let [tx, tz] = path.point(p.along + lookahead, lane);
+                let [tx, tz] = path.aim(p.along + lookahead, lane);
                 let (dx, dz) = (tx - o.x, tz - o.z);
                 let h = o.heading_deg.to_radians();
                 let left = -dx * h.cos() + dz * h.sin();
@@ -503,15 +572,18 @@ impl Pilot {
 
                 // Speed: curves ahead and the end of the route.
                 let mut curve_limit = f32::INFINITY;
-                let mut s = 0.0;
-                while s <= HORIZON_M && p.along + s <= length_m {
-                    let k = path.curvature(p.along + s);
+                // Sampled at fixed places of the route: with places that move with the truck, a
+                // curve is hit on one tick and missed on the next, and the limit flickers.
+                let mut at = (p.along / CURVE_STEP_M).floor() * CURVE_STEP_M;
+                while at <= (p.along + HORIZON_M).min(length_m) {
+                    let k = path.curvature(at);
                     if k > 0.003 {
+                        let ahead = (at - p.along - 10.0).max(0.0);
                         let corner_sq = CURVE_LAT_ACCEL / k;
-                        let allowed = (corner_sq + 2.0 * PLAN_DECEL * (s - 10.0).max(0.0)).sqrt();
+                        let allowed = (corner_sq + 2.0 * PLAN_DECEL * ahead).sqrt();
                         curve_limit = curve_limit.min(allowed.max(2.0));
                     }
-                    s += 4.0;
+                    at += CURVE_STEP_M;
                 }
                 let remaining = (length_m - p.along - STOP_MARGIN_M).max(0.0);
                 let end_limit = (2.0 * PLAN_DECEL * remaining).sqrt();
@@ -733,6 +805,8 @@ mod tests {
         o: Observation,
         wheel_deg: f32,
         steering_sign: f32,
+        wheel_gain: f32,
+        power: f32,
     }
 
     impl Truck {
@@ -747,13 +821,16 @@ mod tests {
                 },
                 wheel_deg: 0.0,
                 steering_sign: 1.0,
+                wheel_gain: 1.0,
+                power: 1.0,
             }
         }
 
         fn apply(&mut self, r: ControlRequest) {
             let steering = r.steering.unwrap_or(0.0) * self.steering_sign;
-            self.wheel_deg += (steering * MAX_WHEEL_DEG - self.wheel_deg) * (DT / 0.2);
-            let accel = r.throttle * 2.5 - r.brake * 5.0 - 0.05;
+            let aimed = steering * MAX_WHEEL_DEG * self.wheel_gain;
+            self.wheel_deg += (aimed - self.wheel_deg) * (DT / 0.2);
+            let accel = r.throttle * 2.5 * self.power - r.brake * 5.0 - 0.05;
             let v = (self.o.speed_mps + accel * DT).max(0.0);
             let yaw = v / WHEELBASE_M * self.wheel_deg.to_radians().tan();
             self.o.heading_deg = wrap(self.o.heading_deg + (yaw * DT).to_degrees());
@@ -804,6 +881,206 @@ mod tests {
             }
         }
         (worst, fastest, phases)
+    }
+
+    /// Appends a circular arc; positive `turn_deg` turns right.
+    fn arc(points: &mut Vec<[f32; 2]>, heading: &mut f32, radius: f32, turn_deg: f32) {
+        let steps = (turn_deg.abs() / 3.0).ceil() as usize;
+        let step = turn_deg / steps as f32;
+        for _ in 0..steps {
+            *heading -= step / 2.0;
+            let chord = 2.0 * radius * (step.abs() / 2.0).to_radians().sin();
+            let [x, z] = *points.last().unwrap();
+            let h = heading.to_radians();
+            points.push([x - h.sin() * chord, z - h.cos() * chord]);
+            *heading -= step / 2.0;
+        }
+    }
+
+    fn line(points: &mut Vec<[f32; 2]>, heading: f32, length: f32) {
+        let [x, z] = *points.last().unwrap();
+        let h = heading.to_radians();
+        let steps = (length / 2.0).round() as usize;
+        for i in 1..=steps {
+            let s = length * i as f32 / steps as f32;
+            points.push([x - h.sin() * s, z - h.cos() * s]);
+        }
+    }
+
+    /// A closed lap of 2 m points like a recorded one, starting and ending at the origin
+    /// heading north: right-hand corners of 60 and 25 m radius and a left-right chicane.
+    fn lap() -> Vec<[f32; 2]> {
+        let (mut p, mut h) = (vec![[0.0, 0.0]], 0.0);
+        line(&mut p, h, 100.0);
+        arc(&mut p, &mut h, 60.0, 90.0);
+        line(&mut p, h, 60.0);
+        arc(&mut p, &mut h, 40.0, -40.0);
+        arc(&mut p, &mut h, 40.0, 40.0);
+        line(&mut p, h, 60.0);
+        arc(&mut p, &mut h, 25.0, 90.0);
+        // Back to the start line with two more corners; the lengths close the loop.
+        let [x, z] = *p.last().unwrap();
+        line(&mut p, h, 60.0 - z);
+        arc(&mut p, &mut h, 40.0, 90.0);
+        let [x2, _] = *p.last().unwrap();
+        assert!(x > 0.0);
+        line(&mut p, h, x2 - 40.0);
+        arc(&mut p, &mut h, 40.0, 90.0);
+        let [x3, z3] = *p.last().unwrap();
+        assert!(x3.abs() < 0.5 && z3 > 0.0, "{x3} {z3}");
+        line(&mut p, h, z3);
+        p
+    }
+
+    struct Lap {
+        ticks: usize,
+        worst_offset: f32,
+        fastest: f32,
+        /// Speed where the curve radius is 25 m, at its highest.
+        fastest_in_tight: f32,
+        /// Largest change of the steering input between two ticks.
+        steering_step: f32,
+        most_left: f32,
+        most_right: f32,
+        /// How often the controller went from throttle to brake.
+        brakings: usize,
+        stood_at: [f32; 2],
+    }
+
+    /// Drives the lap from standstill with the steering limits of the real pipeline. `wheel`
+    /// scales how far the truck turns for an input, `power` how strongly it accelerates.
+    fn drive_lap(target_kmh: f32, wheel: f32, power: f32) -> (Pilot, Lap) {
+        let path = Path::driven(lap()).unwrap();
+        let tight = path.clone();
+        let mut p = Pilot::default();
+        p.set_settings(Settings {
+            target_mps: target_kmh / 3.6,
+            // Ignored on a recorded line.
+            lane_offset_m: 2.5,
+            ..Settings::default()
+        });
+        p.set_path(Some(path));
+        let mut truck = Truck::at(0.0, 0.0, 0.0);
+        truck.wheel_gain = wheel;
+        truck.power = power;
+        assert_eq!(p.engage_check(&truck.o), Ok(()));
+        let mut result = Lap {
+            ticks: 0,
+            worst_offset: 0.0,
+            fastest: 0.0,
+            fastest_in_tight: 0.0,
+            steering_step: 0.0,
+            most_left: 0.0,
+            most_right: 0.0,
+            brakings: 0,
+            stood_at: [0.0, 0.0],
+        };
+        let (mut sent, mut braking) = (0.0_f32, false);
+        for tick in 0..20_000 {
+            let mut r = p.step(&truck.o);
+            // ControlLimits: ±0.5 at 0.8 per second.
+            let wanted = r.steering.unwrap().clamp(-0.5, 0.5);
+            let before = sent;
+            sent += (wanted - sent).clamp(-0.8 * DT, 0.8 * DT);
+            r.steering = Some(sent);
+            truck.apply(r);
+            let t = p.telemetry();
+            result.ticks = tick;
+            result.worst_offset = result.worst_offset.max(t.offset_m.abs());
+            result.fastest = result.fastest.max(truck.o.speed_mps);
+            if tight.curvature(t.along_m) > 1.0 / 30.0 {
+                result.fastest_in_tight = result.fastest_in_tight.max(truck.o.speed_mps);
+            }
+            result.steering_step = result.steering_step.max((sent - before).abs());
+            result.most_left = result.most_left.max(sent);
+            result.most_right = result.most_right.min(sent);
+            assert!(r.throttle == 0.0 || r.brake == 0.0, "both pedals: {r:?}");
+            if r.brake > 0.0 && !braking {
+                result.brakings += 1;
+                braking = true;
+            } else if r.throttle > 0.0 {
+                braking = false;
+            }
+            if p.wants_disarm() {
+                break;
+            }
+        }
+        result.stood_at = [truck.o.x, truck.o.z];
+        (p, result)
+    }
+
+    #[test]
+    fn drives_a_whole_lap_from_standstill_and_stops_at_the_finish() {
+        for (target, wheel, power) in [
+            (10.0, 1.0, 1.0),
+            (15.0, 1.0, 1.0),
+            // The assumed wheel angle and pedal response are wrong by a good margin.
+            (15.0, 0.75, 0.7),
+            (15.0, 1.25, 1.8),
+            (30.0, 1.0, 1.0),
+        ] {
+            let case = format!("{target} km/h, wheel {wheel}, power {power}");
+            let (p, lap) = drive_lap(target, wheel, power);
+            let t = p.telemetry();
+            assert_eq!(t.stop, Some(Stop::Arrived), "{case}: {t:?}");
+            assert!(p.wants_disarm(), "{case}");
+            assert!(
+                t.along_m > t.length_m - 8.0,
+                "{case}: ended at {}",
+                t.along_m
+            );
+            let [x, z] = lap.stood_at;
+            assert!(x.hypot(z) < 8.0, "{case}: stood at {x} {z}");
+            assert!(lap.worst_offset < 2.0, "{case}: {} m off", lap.worst_offset);
+            assert!(lap.fastest < target / 3.6 + 0.6, "{case}: {}", lap.fastest);
+            assert!(lap.most_left > 0.05 && lap.most_right < -0.1, "{case}");
+            assert!(lap.steering_step <= 0.6 * DT + 1e-6, "{case}");
+            assert!(lap.brakings <= 6, "{case}: braked {} times", lap.brakings);
+        }
+    }
+
+    #[test]
+    fn slows_for_the_tight_corner_and_accelerates_again_after_it() {
+        let (p, lap) = drive_lap(30.0, 1.0, 1.0);
+        assert_eq!(p.telemetry().stop, Some(Stop::Arrived));
+        // sqrt(1.2 m/s² * 25 m) = 5.5 m/s, well below the target of 8.3 m/s.
+        assert!(lap.fastest_in_tight < 6.6, "{}", lap.fastest_in_tight);
+        assert!(lap.fastest > 8.0, "{}", lap.fastest);
+    }
+
+    #[test]
+    fn a_lap_starts_at_its_start_although_the_finish_is_there_too() {
+        let mut points = lap();
+        // Recorded a little past the start line.
+        points.extend([[0.0, -2.0], [0.0, -4.0], [0.0, -6.0]]);
+        let mut p = Pilot::default();
+        p.set_path(Path::driven(points));
+        for (x, z) in [(0.0, 0.0), (0.0, -5.0), (1.0, 2.0)] {
+            let o = Truck::at(x, z, 0.0).o;
+            assert_eq!(p.engage_check(&o), Ok(()));
+            p.reset();
+            p.step(&o);
+            let t = p.telemetry();
+            assert!(t.along_m < 8.0, "{x} {z}: {}", t.along_m);
+            assert_eq!(t.stop, None);
+        }
+        // Turned around, or away from the line, it is refused as before.
+        assert_eq!(
+            p.engage_check(&Truck::at(0.0, 0.0, 180.0).o),
+            Err(Stop::OffRoute)
+        );
+        assert_eq!(
+            p.engage_check(&Truck::at(-30.0, 30.0, 0.0).o),
+            Err(Stop::OffRoute)
+        );
+    }
+
+    #[test]
+    fn the_steering_aim_continues_past_the_end() {
+        let path = Path::new([[0.0, 0.0], [0.0, -20.0]]).unwrap();
+        assert_eq!(path.aim(27.0, 0.0), [0.0, -27.0]);
+        assert_eq!(path.aim(10.0, 0.0), [0.0, -10.0]);
+        assert_eq!(path.point(27.0, 0.0), [0.0, -20.0]);
     }
 
     #[test]

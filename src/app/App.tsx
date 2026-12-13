@@ -11,6 +11,7 @@ import { EmergencyStopButton } from '@/ui/emergency/EmergencyStopButton'
 import { EmergencyStopNotice } from '@/ui/emergency/EmergencyStopNotice'
 import { MapProvider } from '@/state/MapProvider'
 import { NavigationProvider } from '@/state/NavigationProvider'
+import { TestLapProvider } from '@/state/TestLapProvider'
 import { ValidationProvider } from '@/state/ValidationProvider'
 import { VehicleProvider } from '@/state/VehicleProvider'
 import { TopNav, type PageId } from '@/ui/components/TopNav'
@@ -79,9 +80,11 @@ export function App({
               <NavigationProvider source={navigationSource}>
                 <VehicleProvider>
                   <ValidationProvider exporter={reportExporter}>
-                    <DrivingProvider bridge={drivingBridge}>
-                      <Shell />
-                    </DrivingProvider>
+                    <TestLapProvider>
+                      <DrivingProvider bridge={drivingBridge}>
+                        <Shell />
+                      </DrivingProvider>
+                    </TestLapProvider>
                   </ValidationProvider>
                 </VehicleProvider>
               </NavigationProvider>
