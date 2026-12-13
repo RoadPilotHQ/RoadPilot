@@ -4,6 +4,7 @@
 
 use crate::control::gate::live::PipeState;
 use crate::control::status::StateCode;
+use crate::control::supervisor::Command;
 use crate::control_app::ControlSlot;
 use crate::driving::devices::DeviceStatus;
 use crate::driving::pilot::{Path, Settings, Telemetry};
@@ -187,15 +188,20 @@ pub fn driving_monitor_mouse(
     Ok(())
 }
 
-/// A controlled or emergency stop. When the controller is not driving, this disarms.
+/// A controlled or emergency stop. When the controller is not driving, this disarms. The stop
+/// buttons and the global emergency shortcut both end up here.
+pub async fn stop_driving(driving: &Driving, slot: &ControlSlot, emergency: bool) {
+    if !request_stop(driving, &slot.status(), emergency) {
+        slot.command(Command::Disarm).await;
+    }
+}
+
 #[tauri::command]
 pub async fn driving_stop(
     driving: tauri::State<'_, Driving>,
     slot: tauri::State<'_, ControlSlot>,
     emergency: bool,
 ) -> Result<(), String> {
-    if !request_stop(&driving, &slot.status(), emergency) {
-        crate::control_app::control_disarm(slot).await?;
-    }
+    stop_driving(&driving, &slot, emergency).await;
     Ok(())
 }

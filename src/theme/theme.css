@@ -1992,3 +1992,8 @@ button:focus-visible {
   flex-direction: column;
   margin-top: 8px;
 }
+
+.shortcut-notice {
+  margin: 0 0 var(--gap);
+  font-weight: 700;
+}

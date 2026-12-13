@@ -53,6 +53,7 @@ interface DashboardContextValue {
   setMapPackage: (game: GameId, folder: string | null) => void
   removeMap: (game: GameId) => void
   setMapGame: (game: GameId) => void
+  setEmergencyShortcut: (shortcut: string) => void
 }
 
 const DashboardContext = createContext<DashboardContextValue | null>(null)
@@ -83,6 +84,12 @@ export function DashboardProvider({
     })
   }, [])
 
+  // Stable, because the shortcut provider depends on it.
+  const setEmergencyShortcut = useCallback(
+    (emergencyShortcut: string) => update((p) => ({ ...p, emergencyShortcut })),
+    [update],
+  )
+
   const value = useMemo<DashboardContextValue>(
     () => ({
       snapshot,
@@ -108,8 +115,9 @@ export function DashboardProvider({
           mapUseDefault: { ...p.mapUseDefault, [game]: false },
         })),
       setMapGame: (mapGame) => update((p) => (p.mapGame === mapGame ? p : { ...p, mapGame })),
+      setEmergencyShortcut,
     }),
-    [snapshot, preferences, update],
+    [snapshot, preferences, update, setEmergencyShortcut],
   )
 
   return (

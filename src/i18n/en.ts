@@ -646,6 +646,40 @@ export const en = {
   'settings.display.note':
     'Auto follows the game: metric for ETS2, US customary for ATS. Only the display changes, never the data.',
   'settings.map.title': 'Map',
+  'settings.controls.title': 'Controls',
+  'shortcut.title': 'Global Emergency Stop',
+  'shortcut.current': 'Keyboard shortcut',
+  'shortcut.none': 'None',
+  'shortcut.status': 'Registration',
+  'shortcut.registered': 'Registered · works while the game is in front',
+  'shortcut.notRegistered': 'Not registered · use the Emergency stop button',
+  'shortcut.checking': 'Checking…',
+  'shortcut.desktopOnly': 'Needs the desktop application',
+  'shortcut.change': 'Change shortcut',
+  'shortcut.cancel': 'Cancel recording',
+  'shortcut.restore': 'Restore default ({shortcut})',
+  'shortcut.recording':
+    'Press the new combination, or Esc to cancel. The current shortcut still stops the truck.',
+  'shortcut.refused': '{shortcut} was not set: {reason}',
+  'shortcut.kept': '{shortcut} stays active.',
+  'shortcut.error.unsupportedKey':
+    'use letters, digits, F1–F24, Space, Insert, Delete, Home, End, Page Up, Page Down, Up or Down, not the Windows key.',
+  'shortcut.error.needsModifier': 'it needs Ctrl or Alt.',
+  'shortcut.error.needsTwoModifiers': 'only F keys work with one modifier; hold two.',
+  'shortcut.error.altGr': 'Ctrl+Alt types characters as AltGr; add Shift.',
+  'shortcut.error.steeringKey': 'RoadPilot detects your steering with this key.',
+  'shortcut.error.reserved': 'Windows uses this combination.',
+  'shortcut.error.inUse': 'another application already uses it.',
+  'shortcut.error.failed': 'Windows did not accept it.',
+  'shortcut.error.unavailable': 'global shortcuts are not available. Restart RoadPilot.',
+  'shortcut.note':
+    'Does the same as the Emergency stop button. Windows gives the combination to RoadPilot only, so the game and other applications no longer receive it.',
+  'shortcut.notice.off':
+    'The global emergency-stop shortcut is not active. Use the Emergency stop button on the Driving page, or choose another shortcut in Settings.',
+  'shortcut.notice.fallback':
+    'Your emergency-stop shortcut {chosen} could not be registered. {active} is active instead.',
+  'autonomy.shortcut.on': 'Global emergency stop: {shortcut}',
+  'autonomy.shortcut.off': 'Global emergency stop shortcut not active — use the button.',
   'settings.safety.title': 'Safety',
   'settings.safety.note':
     'RoadPilot controls the game only through autonomous driving on the Driving page, after you select live output there. It is a dry run at every start.',

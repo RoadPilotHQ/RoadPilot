@@ -82,8 +82,33 @@ The takeover, standstill and signal checks compare the truck with what was sent,
 
 - **Brake with the keyboard.** RoadPilot's bound axes replace your wheel's and pedals' axes, so assume a physical wheel or pedal does nothing while they are bound, also after RoadPilot has released. The keyboard is expected to work in addition to the bound axes; verify that first (checklist below).
 - **Steer** (keyboard, wheel, gamepad or, if selected, mouse) to take over: see below.
-- _Emergency stop_ and _Release controls now_ are buttons in the RoadPilot window; there is no global hotkey. Keep the window reachable (second monitor) and check that the game does not pause when you click it, because a pause releases control without braking.
+- **Emergency stop by keyboard:** the global shortcut, `Ctrl+Shift+F12` by default, also while the game is in front (see below).
+- _Emergency stop_ and _Release controls now_ are also buttons in the RoadPilot window; _Release controls now_ has no shortcut. Keep the window reachable (second monitor) and check that the game does not pause when you click it, because a pause releases control without braking.
 - After any release the truck is **not held**: an automatic gearbox may creep. Apply the parking brake.
+
+## Global emergency stop shortcut
+
+It does exactly what the _Emergency stop_ button does: full brake until standing, then release; when the controller is not driving, it disarms. It does not select live output.
+
+Change it under **Settings → Controls → Global Emergency Stop**: _Change shortcut_, then press the combination (Esc cancels). The change applies at once and is saved only if Windows accepts it. The new combination is registered before the old one is released, so a refused change keeps the working one.
+
+| Rule                                          | Reason                                         |
+| --------------------------------------------- | ---------------------------------------------- |
+| Ctrl or Alt is required                       | A plain or shifted key would be taken from you |
+| Two modifiers, except with F1–F24             | Keeps everyday shortcuts such as Ctrl+C free   |
+| No Ctrl+Alt+character without Shift           | That is AltGr                                  |
+| Not A, D, left or right                       | Used to detect your steering                   |
+| Not Alt+F4 or Ctrl+Alt+Delete, no Windows key | Used by Windows                                |
+| Not already registered by another application | Windows refuses it                             |
+
+RoadPilot registers the default when it starts and then your saved choice. If the choice is refused, the default stays active and every page says so. If nothing is registered, every page says that too. The buttons never depend on the registration.
+
+Limits:
+
+- While RoadPilot runs, the game and other applications no longer receive the combination.
+- Windows matches the modifiers exactly: with an extra modifier held, for example one the game uses for shifting, the shortcut does not fire.
+- Windows reserves F12 for debuggers: with a debugger attached, a combination with F12 may not arrive.
+- **Not yet tried with the game in front.** Before the first live drive, press it in ATS or ETS2 in a dry run and check that RoadPilot reacts.
 
 ## Steering takeover
 

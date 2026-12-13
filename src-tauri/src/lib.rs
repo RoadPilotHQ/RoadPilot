@@ -3,6 +3,7 @@ mod control_app;
 mod diagnostics;
 pub mod driving;
 mod driving_app;
+mod emergency_shortcut;
 pub mod localization;
 mod map;
 mod navigation;
@@ -13,6 +14,7 @@ mod validation_export;
 use control_app::{ABORT_GRACE, ControlSlot, SHUTDOWN_GRACE, STATUS_EVENT, ShutdownOutcome};
 use diagnostics::recorder::{FINISH_TIMEOUT, Recorder};
 use driving::Driving;
+use emergency_shortcut::EmergencyShortcut;
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, RunEvent, Runtime};
 use telemetry::engine::{self, FrameFeed, SharedUpdate, UpdateSink};
@@ -74,6 +76,8 @@ fn register_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         driving_app::driving_stop,
         driving_app::driving_monitor_axis,
         driving_app::driving_monitor_mouse,
+        emergency_shortcut::emergency_shortcut_status,
+        emergency_shortcut::emergency_shortcut_set,
     ])
 }
 
@@ -123,6 +127,15 @@ pub fn run() {
             }
             app.manage(control);
             app.manage(driving);
+            // The global emergency stop, registered with the default until the UI applies the
+            // saved choice. It does exactly what the Emergency stop button does.
+            let stopper = app.handle().clone();
+            app.manage(EmergencyShortcut::start(move || {
+                let app = stopper.clone();
+                tauri::async_runtime::spawn(async move {
+                    driving_app::stop_driving(&app.state(), &app.state(), true).await;
+                });
+            }));
             app.manage(RecorderState(Mutex::new(recorder)));
 
             // Road maps (display only): nothing is loaded until the user selects a package.
@@ -339,6 +352,25 @@ mod tests {
         };
         assert_eq!(&bytes[0..4], b"RPMT");
         assert_eq!(map::tiles::decode(&bytes).unwrap().4.len(), 1);
+        shutdown(&app);
+    }
+
+    #[test]
+    fn the_shortcut_commands_report_and_refuse() {
+        let (app, webview) = app();
+        // No real hot key in tests: an instance without a thread.
+        app.manage(EmergencyShortcut::default());
+        let status = invoke(&webview, "emergency_shortcut_status", json!({})).unwrap();
+        assert_eq!(status["registered"], false);
+        let set = |shortcut: &str| {
+            invoke(
+                &webview,
+                "emergency_shortcut_set",
+                json!({ "shortcut": shortcut }),
+            )
+        };
+        assert_eq!(set("F12"), Err(json!("needsModifier")));
+        assert_eq!(set("Ctrl+Shift+F12"), Err(json!("unavailable")));
         shutdown(&app);
     }
 

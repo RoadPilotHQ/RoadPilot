@@ -51,6 +51,8 @@ export function parsePreferences(raw: unknown): Preferences {
     },
     mapGame:
       obj.mapGame === 'ats' || obj.mapGame === 'ets2' ? obj.mapGame : DEFAULT_PREFERENCES.mapGame,
+    // The backend validates it when it is registered.
+    emergencyShortcut: folder(obj.emergencyShortcut) ?? DEFAULT_PREFERENCES.emergencyShortcut,
   }
 }
 

@@ -1,3 +1,4 @@
+import { DEFAULT_EMERGENCY_SHORTCUT } from './shortcut'
 /** Connection to the game (ETS2/ATS telemetry), as reported by the Rust telemetry engine. */
 export type ConnectionState =
   'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'unavailable' | 'error'
@@ -245,6 +246,8 @@ export interface Preferences {
   mapUseDefault: Record<GameId, boolean>
   /** The game whose map is shown while no game is connected. */
   mapGame: GameId
+  /** The global emergency-stop shortcut, saved only after Windows accepted it. */
+  emergencyShortcut: string
 }
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -262,4 +265,5 @@ export const DEFAULT_PREFERENCES: Preferences = {
   mapPackages: { ets2: null, ats: null },
   mapUseDefault: { ets2: true, ats: true },
   mapGame: 'ets2',
+  emergencyShortcut: DEFAULT_EMERGENCY_SHORTCUT,
 }

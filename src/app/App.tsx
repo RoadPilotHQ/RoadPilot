@@ -4,6 +4,9 @@ import { ControlProvider } from '@/state/ControlProvider'
 import { DashboardProvider, useDashboard } from '@/state/DashboardProvider'
 import type { DrivingBridge } from '@/backend/drivingSource'
 import { DrivingProvider } from '@/state/DrivingProvider'
+import type { ShortcutBridge } from '@/backend/shortcutSource'
+import { EmergencyShortcutProvider } from '@/state/EmergencyShortcutProvider'
+import { EmergencyShortcutNotice } from '@/ui/emergency/EmergencyShortcutNotice'
 import { MapProvider } from '@/state/MapProvider'
 import { NavigationProvider } from '@/state/NavigationProvider'
 import { ValidationProvider } from '@/state/ValidationProvider'
@@ -33,6 +36,7 @@ function Shell() {
         paused={paused}
       />
       <main className="content">
+        <EmergencyShortcutNotice />
         {page === 'dashboard' ? <DashboardPage /> : null}
         {page === 'driving' ? <DrivingPage /> : null}
         {page === 'settings' ? <SettingsPage /> : null}
@@ -50,6 +54,7 @@ export function App({
   navigationSource,
   reportExporter,
   drivingBridge,
+  shortcutBridge,
 }: {
   source?: DashboardSource
   controlSource?: ControlSource
@@ -57,23 +62,26 @@ export function App({
   navigationSource?: NavigationSource
   reportExporter?: ReportExporter
   drivingBridge?: DrivingBridge
+  shortcutBridge?: ShortcutBridge
 }) {
   return (
     <I18nProvider>
       <DashboardProvider source={source}>
-        <ControlProvider source={controlSource}>
-          <MapProvider source={mapSource}>
-            <NavigationProvider source={navigationSource}>
-              <VehicleProvider>
-                <ValidationProvider exporter={reportExporter}>
-                  <DrivingProvider bridge={drivingBridge}>
-                    <Shell />
-                  </DrivingProvider>
-                </ValidationProvider>
-              </VehicleProvider>
-            </NavigationProvider>
-          </MapProvider>
-        </ControlProvider>
+        <EmergencyShortcutProvider bridge={shortcutBridge}>
+          <ControlProvider source={controlSource}>
+            <MapProvider source={mapSource}>
+              <NavigationProvider source={navigationSource}>
+                <VehicleProvider>
+                  <ValidationProvider exporter={reportExporter}>
+                    <DrivingProvider bridge={drivingBridge}>
+                      <Shell />
+                    </DrivingProvider>
+                  </ValidationProvider>
+                </VehicleProvider>
+              </NavigationProvider>
+            </MapProvider>
+          </ControlProvider>
+        </EmergencyShortcutProvider>
       </DashboardProvider>
     </I18nProvider>
   )

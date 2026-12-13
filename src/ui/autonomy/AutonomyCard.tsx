@@ -3,6 +3,7 @@ import type { DrivingStateCode } from '@/domain/autonomy'
 import { useControl } from '@/state/ControlProvider'
 import { useDashboard } from '@/state/DashboardProvider'
 import { useDriving } from '@/state/DrivingProvider'
+import { useEmergencyShortcut } from '@/state/EmergencyShortcutProvider'
 import { useNavigation } from '@/state/NavigationProvider'
 import { Card } from '../components/controls'
 import { useVehicleFormat } from '../vehicle/format'
@@ -37,6 +38,7 @@ export function AutonomyCard() {
   const { status, available, error, configure, setLive, stop, monitorAxis, monitorMouse } =
     useDriving()
   const { guidance, position } = useNavigation()
+  const shortcut = useEmergencyShortcut().status
   const [understood, setUnderstood] = useState(false)
 
   const controlState = control.status?.state ?? 'disabled'
@@ -114,6 +116,14 @@ export function AutonomyCard() {
           </button>
         ) : null}
       </div>
+
+      {shortcut ? (
+        <p className="note" data-testid="emergency-shortcut-state">
+          {shortcut.registered
+            ? f.t('autonomy.shortcut.on', { shortcut: shortcut.shortcut ?? '' })
+            : f.t('autonomy.shortcut.off')}
+        </p>
+      ) : null}
 
       {!available ? <p className="nav-hint">{f.t('autonomy.desktopOnly')}</p> : null}
       {status && !status.hasRoute ? <p className="nav-hint">{f.t('autonomy.noRoute')}</p> : null}
