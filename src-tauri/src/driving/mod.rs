@@ -1506,6 +1506,131 @@ mod tests {
         );
     }
 
+    /// Control timing of a drive with the recorder off, on, and flooded with extra records,
+    /// on the production runtime in real time. Live output stays off: nothing opens a pipe.
+    ///
+    /// `cargo test --release --lib timing_with_recorder -- --ignored --nocapture`
+    #[test]
+    #[ignore = "real-time Windows timing measurement; run explicitly"]
+    fn timing_with_recorder() {
+        let seconds: u64 = std::env::var("ROADPILOT_TIMING_SECONDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(60);
+        for (label, record, flood) in [
+            ("off", false, false),
+            ("on", true, false),
+            ("flooded", true, true),
+        ] {
+            measure(label, Duration::from_secs(seconds), record, flood);
+        }
+    }
+
+    fn measure(label: &str, duration: Duration, record: bool, flood: bool) {
+        use crate::control_app::{ControlSlot, OutcomeCode};
+        use crate::telemetry::engine::FrameFeed;
+        use std::sync::atomic::AtomicBool;
+
+        let feed = FrameFeed::new();
+        let (tx, rx) = tokio::sync::watch::channel(None);
+        feed.publish(rx);
+        let driving = Driving::default();
+        driving.unsent.store(true, SeqCst);
+        driving
+            .pilot()
+            .set_path(pilot::Path::new([[110.0, -50.0], [-300.0, -50.0]]));
+        prove(&driving.steering);
+        let path = std::env::temp_dir().join(format!("roadpilot-timing-{label}.jsonl"));
+        let _ = std::fs::remove_file(&path);
+        let recorder = record.then(|| {
+            let mut recorder = Recorder::create(&path).unwrap();
+            recorder.observe_frames(feed.clone()).unwrap();
+            driving.observe(recorder.drive_observer());
+            recorder
+        });
+
+        let stop = Arc::new(AtomicBool::new(false));
+        // The simulated game, keyboard detection and window.
+        let game = std::thread::spawn({
+            let (stop, driving) = (stop.clone(), driving.clone());
+            move || {
+                let base = Instant::now();
+                let mut seq = 0;
+                while !stop.load(SeqCst) {
+                    let at = Instant::now();
+                    seq += 1;
+                    let us = u64::try_from(at.duration_since(base).as_micros()).unwrap();
+                    let mut frame = slow_frame(7, seq, 1_000_000 + us);
+                    frame.inputs.as_mut().unwrap().throttle_effective = Some(0.0);
+                    let _ = tx.send(Some(ReceivedTelemetryFrame {
+                        frame,
+                        dropped_fields: Vec::new(),
+                        received_at: at,
+                        received_qpc: RECEIVED_QPC,
+                    }));
+                    driving.steering.observe(Keys::default(), at);
+                    driving.steering.raw_beat(at);
+                    driving.interface.beat(at);
+                    std::thread::sleep(Duration::from_millis(16));
+                }
+            }
+        });
+        // About 20 000 extra drive records and ten 10 000-point routes a second.
+        let flooder = flood.then(|| {
+            let (stop, driving) = (stop.clone(), driving.clone());
+            std::thread::spawn(move || {
+                let points = vec![[1.5_f32, -2.5]; 10_000];
+                let mut round = 0_u32;
+                while !stop.load(SeqCst) {
+                    for _ in 0..200 {
+                        driving.note(DriveRecord::Emergency { live: false });
+                    }
+                    if round.is_multiple_of(10) {
+                        driving.note(DriveRecord::Route {
+                            kind: "planned",
+                            points: Some(points.clone()),
+                        });
+                    }
+                    round += 1;
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            })
+        });
+
+        let slot = ControlSlot::with_output(driving.output.clone());
+        slot.start_observed(
+            feed,
+            driving.source(),
+            None,
+            recorder.as_ref().map(Recorder::control_observer),
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(600));
+        for command in [Command::Arm, Command::Activate] {
+            let reply = tauri::async_runtime::block_on(slot.command(command));
+            assert_eq!(reply.outcome, OutcomeCode::Accepted, "{command:?}");
+        }
+        std::thread::sleep(duration);
+        let status = slot.status();
+        slot.shutdown(Duration::from_secs(2), Duration::from_secs(2));
+        stop.store(true, SeqCst);
+        game.join().unwrap();
+        if let Some(flooder) = flooder {
+            flooder.join().unwrap();
+        }
+        let summary = recorder.and_then(|r| r.finish(Duration::from_secs(30)));
+        let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
+        let _ = std::fs::remove_file(&path);
+        println!(
+            "=== {label} ({} s, optimized: {}) state {:?}, commands {}\n{}\nrecorder: {summary:?}, {bytes} bytes",
+            duration.as_secs(),
+            !cfg!(debug_assertions),
+            status.state,
+            status.counters.commands_encoded,
+            serde_json::to_string(&status.timing).unwrap(),
+        );
+    }
+
     #[test]
     fn a_new_activation_never_repeats_the_last_drives_request() {
         let driving = Driving::default();

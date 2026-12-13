@@ -86,6 +86,8 @@ pub const FINISH_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITER_POLL: Duration = Duration::from_millis(20);
 const FEED_POLL: Duration = Duration::from_millis(50);
 const IN_FLIGHT_WAIT: Duration = Duration::from_secs(1);
+/// Records serialized into one write, so that the writer's memory stays bounded as well.
+const BATCH: usize = 1_024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Kind {
@@ -186,6 +188,9 @@ struct Shared {
     /// Pushes currently between their stop check and their `try_send`.
     in_flight: AtomicU64,
     stopping: AtomicBool,
+    /// Records now in the queue (or just being offered to it), and the most seen.
+    depth: AtomicU64,
+    peak_depth: AtomicU64,
 }
 
 /// The sending side. Cheap to clone; never blocks.
@@ -206,11 +211,22 @@ impl RecorderSink {
         if shared.stopping.load(SeqCst) {
             shared.rejected_after_stop.fetch_add(1, SeqCst);
         } else {
+            // Counted before the send, so that the writer can never take out what is not
+            // counted yet.
+            let depth = shared.depth.fetch_add(1, SeqCst) + 1;
             match self.tx.try_send(item) {
-                Ok(()) => shared.queued.add(kind),
-                Err(TrySendError::Full(_)) => shared.queue_full.add(kind),
-                Err(TrySendError::Disconnected(_)) => {
-                    shared.rejected_after_stop.fetch_add(1, SeqCst);
+                Ok(()) => {
+                    shared.queued.add(kind);
+                    shared.peak_depth.fetch_max(depth, SeqCst);
+                }
+                Err(error) => {
+                    shared.depth.fetch_sub(1, SeqCst);
+                    match error {
+                        TrySendError::Full(_) => shared.queue_full.add(kind),
+                        TrySendError::Disconnected(_) => {
+                            shared.rejected_after_stop.fetch_add(1, SeqCst);
+                        }
+                    }
                 }
             }
         }
@@ -268,6 +284,10 @@ pub struct Summary {
     pub first_write_error: Option<String>,
     pub rejected_after_stop: u64,
     pub complete: bool,
+    /// The most records the queue held at once.
+    pub peak_queued: u64,
+    /// The longest write of one batch, flush included.
+    pub max_write: Duration,
 }
 
 /// The writing side: drains the queue on its own thread and owns the output.
@@ -280,6 +300,7 @@ struct Writer<W: Write> {
     written: Counts,
     write_failed: u64,
     first_write_error: Option<String>,
+    max_write: Duration,
     /// Totals at the last loss record.
     reported_queue_full: Counts,
     reported_write_failed: u64,
@@ -304,6 +325,7 @@ fn channel<W: Write>(out: W, capacity: usize) -> (RecorderSink, Writer<W>) {
             written: Counts::default(),
             write_failed: 0,
             first_write_error: None,
+            max_write: Duration::ZERO,
             reported_queue_full: Counts::default(),
             reported_write_failed: 0,
         },
@@ -323,11 +345,16 @@ impl<W: Write> Writer<W> {
                 self.wait_for_in_flight();
             }
             let (batch, disconnected) = self.drain();
+            // A full batch: more is waiting, which is written before anything else.
+            let more = batch.len() == BATCH;
             let mut lines = batch;
             if let Some(loss) = self.loss_line() {
                 lines.push((None, loss));
             }
             self.write(lines);
+            if more {
+                continue;
+            }
             if stopping || disconnected {
                 // A failure of the last batch is reported before the end record.
                 let mut last = Vec::new();
@@ -355,9 +382,10 @@ impl<W: Write> Writer<W> {
 
     fn drain(&mut self) -> (Vec<(Option<Kind>, String)>, bool) {
         let mut lines = Vec::new();
-        loop {
+        while lines.len() < BATCH {
             match self.rx.try_recv() {
                 Ok(item) => {
+                    self.shared.depth.fetch_sub(1, SeqCst);
                     let kind = item.kind();
                     lines.push((Some(kind), self.line(item)));
                 }
@@ -365,6 +393,7 @@ impl<W: Write> Writer<W> {
                 Err(TryRecvError::Disconnected) => return (lines, true),
             }
         }
+        (lines, false)
     }
 
     /// Writes the lines in one call. On failure every line of the batch counts as lost.
@@ -377,7 +406,10 @@ impl<W: Write> Writer<W> {
             buffer.extend_from_slice(line.as_bytes());
             buffer.push(b'\n');
         }
-        match self.out.write_all(&buffer).and_then(|()| self.out.flush()) {
+        let started = Instant::now();
+        let result = self.out.write_all(&buffer).and_then(|()| self.out.flush());
+        self.max_write = self.max_write.max(started.elapsed());
+        match result {
             Ok(()) => {
                 for (kind, _) in &lines {
                     if let Some(kind) = kind {
@@ -526,6 +558,8 @@ impl<W: Write> Writer<W> {
                 "firstWriteError": s.first_write_error,
                 "rejectedAfterStop": s.rejected_after_stop,
                 "complete": s.complete,
+                "peakQueued": s.peak_queued,
+                "maxWriteUs": micros(s.max_write),
             }),
             "end",
             Instant::now(),
@@ -547,6 +581,8 @@ impl<W: Write> Writer<W> {
                 && self.write_failed == 0
                 && rejected_after_stop == 0
                 && self.written == queued,
+            peak_queued: self.shared.peak_depth.load(SeqCst),
+            max_write: self.max_write,
         }
     }
 }
@@ -1367,6 +1403,21 @@ mod tests {
         assert_eq!(end["type"], "end");
         assert_eq!(end["complete"], false);
         assert_eq!(end["queueFull"]["control"], 6);
+        assert_eq!(end["peakQueued"], end["queued"]["control"]);
+    }
+
+    #[test]
+    fn a_queue_longer_than_one_batch_is_written_out_completely() {
+        let out = Output::default();
+        let (sink, writer) = channel(out.clone(), 4 * BATCH);
+        for n in 0..3 * BATCH + 5 {
+            sink.observe(decision(n as u64));
+        }
+        sink.shared.stopping.store(true, SeqCst);
+        let summary = writer.run(WRITER_POLL);
+        assert!(summary.complete, "{summary:?}");
+        assert_eq!(summary.written.control, 3 * BATCH as u64 + 5);
+        assert_eq!(summary.peak_queued, 3 * BATCH as u64 + 5);
     }
 
     #[test]
