@@ -1296,6 +1296,31 @@ mod tests {
         assert!(!rig.driving.output.is_live());
     }
 
+    /// After a program start nothing is selected and nothing may start.
+    #[test]
+    fn a_new_start_of_the_application_enables_nothing() {
+        let driving = on_a_route();
+        driving.interface.silence();
+        let fresh = Driving::default();
+        assert!(!fresh.output.is_live());
+        assert!(!fresh.interface.alive(Instant::now()));
+        let mut source = fresh.source();
+        assert!(!source.may_activate(&standing_state()));
+    }
+
+    /// Lost telemetry ends an emergency stop too: without it nothing can be braked safely.
+    #[tokio::test(flavor = "current_thread")]
+    async fn lost_telemetry_during_an_emergency_stop_releases() {
+        let (mut server, mut rig) = live_on_test_pipe(r"\\.\pipe\roadpilot-test-sos-stale");
+        request_stop(&rig.driving, &rig.core.status(rig.now()), true);
+        rig.run(80);
+        rig.mute = true;
+        rig.run(400);
+        assert_eq!(rig.core.state(), State::Fault);
+        assert!(!rig.driving.output.is_live());
+        assert_released_on_the_wire(&mut server, &mut rig).await;
+    }
+
     #[test]
     fn no_drive_starts_while_the_window_is_silent() {
         let driving = on_a_route();
