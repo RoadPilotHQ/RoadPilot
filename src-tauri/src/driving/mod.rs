@@ -5,6 +5,7 @@
 pub mod devices;
 #[cfg(windows)]
 pub mod hardware;
+pub mod interface;
 pub mod pilot;
 pub mod takeover;
 
@@ -13,6 +14,7 @@ use crate::control::gate::live::OutputSwitch;
 use crate::control::sender::RequestSource;
 use crate::control::status::{ControlStatus, FreshnessCode, StateCode};
 use crate::control::vehicle::VehicleState;
+use interface::InterfaceWatch;
 use pilot::{Observation, Phase, Pilot, Stop, Telemetry};
 use serde::Serialize;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
@@ -93,6 +95,9 @@ fn reports_driver_signals(state: &VehicleState) -> bool {
 /// How long after an emergency stop no drive can be started, so that a Start already under way
 /// cannot resume what was just stopped.
 pub const RESTART_HOLD: Duration = Duration::from_secs(1);
+
+/// How long an emergency stop counts as braking after its last braking tick.
+const BRAKING_MEMORY: Duration = Duration::from_millis(500);
 
 /// What an emergency stop did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -177,6 +182,10 @@ pub enum DriveRecord {
     Emergency {
         live: bool,
     },
+    /// The user interface started or stopped answering.
+    Interface {
+        alive: bool,
+    },
 }
 
 /// Takes the records. Called from the control loop, so it must never wait.
@@ -188,6 +197,9 @@ pub struct Driving {
     pilot: Arc<Mutex<Pilot>>,
     pub output: Arc<OutputSwitch>,
     pub steering: Arc<SteeringMonitor>,
+    pub interface: Arc<InterfaceWatch>,
+    /// When an emergency stop last braked.
+    braking: Arc<Mutex<Option<Instant>>>,
     emergency: Arc<Mutex<Option<(Instant, EmergencyRecord)>>>,
     observer: Arc<OnceLock<DriveObserver>>,
     /// Simulation tests only: drive without selecting live output, so nothing is written.
@@ -266,6 +278,63 @@ impl Driving {
             .is_some_and(|(at, _)| now.saturating_duration_since(at) < RESTART_HOLD)
     }
 
+    fn braking_lock(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.braking.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn mark_braking(&self) {
+        *self.braking_lock() = Some(Instant::now());
+    }
+
+    fn braking(&self, now: Instant) -> bool {
+        self.braking_lock()
+            .is_some_and(|at| now.saturating_duration_since(at) < BRAKING_MEMORY)
+    }
+
+    /// Takes live output away while the interface is silent, without waiting for the control
+    /// loop. A running emergency stop keeps it: losing the window must not end the braking.
+    /// `was_alive` is the answer of the previous call.
+    pub fn check_interface(&self, now: Instant, was_alive: &mut bool) {
+        let alive = self.interface.alive(now);
+        if alive != *was_alive {
+            *was_alive = alive;
+            self.note(DriveRecord::Interface { alive });
+            eprintln!(
+                "[roadpilot-ui] interface {}",
+                if alive { "answering" } else { "silent" }
+            );
+        }
+        if !alive && !self.braking(now) && self.output.revoke() {
+            self.note(DriveRecord::Output { live: false });
+        }
+    }
+
+    /// Asks the interface every [`interface::PING_PERIOD`] through `ask` and watches the
+    /// answers. Asking and watching have their own threads, so that a blocked `ask` cannot
+    /// stop the watching.
+    pub fn watch_interface(&self, ask: impl Fn(u64) + Send + 'static) -> std::io::Result<()> {
+        let watch = self.interface.clone();
+        std::thread::Builder::new()
+            .name("roadpilot-ui-ping".into())
+            .spawn(move || {
+                loop {
+                    ask(watch.ping(Instant::now()));
+                    std::thread::sleep(interface::PING_PERIOD);
+                }
+            })?;
+        let driving = self.clone();
+        std::thread::Builder::new()
+            .name("roadpilot-ui-watch".into())
+            .spawn(move || {
+                let mut alive = false;
+                loop {
+                    driving.check_interface(Instant::now(), &mut alive);
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            })?;
+        Ok(())
+    }
+
     /// The controller as the control loop uses it.
     pub fn source(&self) -> Box<dyn RequestSource> {
         Box::new(Source {
@@ -291,8 +360,9 @@ struct Source {
 
 impl RequestSource for Source {
     fn next_request(&mut self, state: &VehicleState) -> ControlRequest {
+        let alive = self.driving.interface.alive(Instant::now());
         // Without live output there is nothing to drive.
-        if !self.driving.output_selected() {
+        if alive && !self.driving.output_selected() {
             self.done = true;
             self.last = IDLE;
             return IDLE;
@@ -306,7 +376,7 @@ impl RequestSource for Source {
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
             // Steering and throttle are released at once even then; a brake stays for this
             // one tick, as it may be an emergency stop.
-            Err(TryLockError::WouldBlock) if manual => {
+            Err(TryLockError::WouldBlock) if manual || !alive => {
                 return ControlRequest {
                     brake: self.last.brake,
                     ..IDLE
@@ -314,7 +384,13 @@ impl RequestSource for Source {
             }
             Err(TryLockError::WouldBlock) => return self.last,
         };
-        self.last = if !reports_driver_signals(state) {
+        // A silent interface releases everything at once, but never ends an emergency stop.
+        let abandoned = !alive && !pilot.emergency_stopping();
+        self.last = if abandoned {
+            pilot.release(Stop::InterfaceSilent)
+        } else if !self.driving.output_selected() {
+            pilot.release(Stop::LiveOutputOff)
+        } else if !reports_driver_signals(state) {
             pilot.let_go()
         } else {
             pilot.step(&Observation {
@@ -324,6 +400,9 @@ impl RequestSource for Source {
         };
         self.done = pilot.wants_disarm();
         let telemetry = pilot.telemetry();
+        if pilot.emergency_stopping() && !self.done {
+            self.driving.mark_braking();
+        }
         drop(pilot);
         self.driving.note(DriveRecord::Step {
             telemetry,
@@ -338,6 +417,8 @@ impl RequestSource for Source {
         let steering = &self.driving.steering;
         let held_back = if self.driving.restart_held(Instant::now()) {
             Some(Stop::JustStopped)
+        } else if !self.driving.interface.alive(Instant::now()) {
+            Some(Stop::InterfaceSilent)
         } else if !self.driving.output_selected() {
             Some(Stop::LiveOutputOff)
         } else if !reports_driver_signals(state) {
@@ -387,6 +468,9 @@ pub fn request_stop(driving: &Driving, control: &ControlStatus, emergency: bool)
     if control.state != StateCode::Active {
         return false;
     }
+    if emergency {
+        driving.mark_braking();
+    }
     driving.pilot().request_stop(if emergency {
         Stop::Emergency
     } else {
@@ -424,6 +508,9 @@ mod tests {
         t0: Instant,
         ms: u64,
         seq: u64,
+        /// The simulated window hangs.
+        hung: bool,
+        ui_alive: bool,
         /// The keys the simulated player holds.
         keys: Keys,
         /// Changes the frames the simulated game sends.
@@ -450,6 +537,7 @@ mod tests {
         fn observed(pipe: &'static str, observer: Option<Arc<dyn LogObserver>>) -> Self {
             assert!(pipe.starts_with(r"\\.\pipe\roadpilot-test-"));
             let driving = Driving::default();
+            driving.interface.beat(Instant::now());
             driving.pilot().set_settings(pilot::Settings {
                 target_mps: 4.0,
                 lane_offset_m: 0.0,
@@ -486,6 +574,8 @@ mod tests {
                 keys: Keys::default(),
                 alter: |_| {},
                 mute: false,
+                hung: false,
+                ui_alive: true,
                 real_time: false,
                 tap: None,
             }
@@ -525,6 +615,14 @@ mod tests {
                 if self.ms.is_multiple_of(40) {
                     self.core.tick(now);
                 }
+                // The window answers, and the watchdog thread's check.
+                if self.hung {
+                    self.driving.interface.silence();
+                } else {
+                    self.driving.interface.beat(Instant::now());
+                }
+                self.driving
+                    .check_interface(Instant::now(), &mut self.ui_alive);
                 self.driving.steering.observe(self.keys, Instant::now());
                 self.driving.steering.raw_beat(Instant::now());
                 self.gate.step(now);
@@ -723,6 +821,7 @@ mod tests {
 
     fn on_a_route() -> Driving {
         let driving = Driving::default();
+        driving.interface.beat(Instant::now());
         driving
             .pilot()
             .set_path(pilot::Path::new([[0.0, 0.0], [0.0, -500.0]]));
@@ -1154,6 +1253,85 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn a_hung_window_releases_on_the_wire_and_nothing_resumes() {
+        let (mut server, mut rig) = live_on_test_pipe(r"\\.\pipe\roadpilot-test-ui-hang");
+        rig.hung = true;
+        rig.run(200);
+        assert_eq!(rig.core.state(), State::Disabled);
+        assert!(!rig.driving.output.is_live());
+        assert_eq!(
+            rig.driving.pilot().telemetry().stop,
+            Some(Stop::InterfaceSilent)
+        );
+        // It answers again: nothing is enabled or resumed by that.
+        rig.hung = false;
+        rig.run(1_000);
+        assert!(!rig.driving.output.is_live());
+        assert_released_on_the_wire(&mut server, &mut rig).await;
+        assert_eq!(rig.core.state(), State::Disabled);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_hung_window_does_not_end_an_emergency_stop() {
+        let (mut server, mut rig) = live_on_test_pipe(r"\\.\pipe\roadpilot-test-ui-sos");
+        request_stop(&rig.driving, &rig.core.status(rig.now()), true);
+        rig.run(80);
+        rig.hung = true;
+        rig.run(400);
+        assert_eq!(rig.core.state(), State::Active);
+        assert!(rig.driving.output.is_live(), "the braking goes on");
+        let last = *received(&mut server, &rig).await.last().unwrap();
+        assert!(last.enabled, "{last:?}");
+        assert_eq!((last.throttle, last.brake), (0.0, 1.0));
+        // At the standstill the drive ends and live output goes.
+        rig.alter = |f| f.truck.as_mut().unwrap().speed_mps = Some(0.0);
+        rig.run(1_500);
+        assert_eq!(rig.core.state(), State::Disabled);
+        assert!(!rig.driving.output.is_live());
+    }
+
+    #[test]
+    fn no_drive_starts_while_the_window_is_silent() {
+        let driving = on_a_route();
+        let mut source = driving.source();
+        driving.output.set_live(true);
+        prove(&driving.steering);
+        driving.interface.silence();
+        assert!(!source.may_activate(&standing_state()));
+        assert_eq!(driving.pilot().refusal, Some(Stop::InterfaceSilent));
+        driving.interface.beat(Instant::now());
+        assert!(source.may_activate(&standing_state()));
+        source.activated();
+        // It falls silent during the drive: released in the same tick.
+        driving.interface.silence();
+        let r = source.next_request(&standing_state());
+        assert_eq!((r.steering, r.throttle, r.brake), (Some(0.0), 0.0, 0.0));
+        assert!(source.wants_disarm());
+    }
+
+    #[test]
+    fn a_silent_window_takes_live_output_away_while_nothing_drives() {
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let seen = records.clone();
+        let driving = on_a_route();
+        driving.observe(Arc::new(move |r| seen.lock().unwrap().push(r)));
+        let mut alive = false;
+        driving.output.set_live(true);
+        driving.check_interface(Instant::now(), &mut alive);
+        assert!(alive && driving.output.is_live());
+        driving.check_interface(Instant::now() + interface::TIMEOUT, &mut alive);
+        assert!(!alive && !driving.output.is_live());
+        assert_eq!(
+            *records.lock().unwrap(),
+            [
+                DriveRecord::Interface { alive: true },
+                DriveRecord::Interface { alive: false },
+                DriveRecord::Output { live: false },
+            ]
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn a_lost_frame_channel_releases_on_the_wire() {
         let (mut server, mut rig) = live_on_test_pipe(r"\\.\pipe\roadpilot-test-feed");
         rig.mute = true;
@@ -1325,6 +1503,7 @@ mod tests {
     #[test]
     fn a_new_activation_never_repeats_the_last_drives_request() {
         let driving = Driving::default();
+        driving.interface.beat(Instant::now());
         let mut source = driving.source();
         driving
             .pilot()

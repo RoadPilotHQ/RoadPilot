@@ -71,6 +71,7 @@ fn register_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         driving_app::driving_configure,
         driving_app::driving_set_route,
         driving_app::driving_set_live,
+        driving_app::driving_heartbeat,
         driving_app::driving_stop,
         driving_app::driving_monitor_axis,
         driving_app::driving_monitor_mouse,
@@ -125,6 +126,13 @@ pub fn run() {
                 observer,
             ) {
                 eprintln!("RoadPilot: control runtime not started: {error:?}");
+            }
+            // Without answers from the window nothing drives.
+            let asker = app.handle().clone();
+            if let Err(error) = driving.watch_interface(move |number| {
+                let _ = asker.emit(driving_app::PING_EVENT, number);
+            }) {
+                eprintln!("RoadPilot: window watchdog not started: {error}");
             }
             app.manage(control);
             app.manage(driving);

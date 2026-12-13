@@ -14,6 +14,9 @@ use crate::driving::{
 use serde::Serialize;
 use std::time::Instant;
 
+/// Asks the window whether it still answers; the payload is the question's number.
+pub const PING_EVENT: &str = "driving:ping";
+
 type MakePath = fn(Vec<[f32; 2]>) -> Option<Path>;
 
 /// Longest route accepted, in points.
@@ -168,6 +171,12 @@ pub fn driving_set_route(
     Ok(())
 }
 
+/// The window's answer to a `driving:ping` (see `driving::interface`).
+#[tauri::command]
+pub fn driving_heartbeat(driving: tauri::State<'_, Driving>, number: u64) {
+    driving.interface.answer(number);
+}
+
 /// Enables or disables live output. Only while control is disabled.
 #[tauri::command]
 pub fn driving_set_live(
@@ -184,6 +193,9 @@ pub fn driving_set_live(
              the game in front"
                 .into(),
         );
+    }
+    if live && !driving.interface.alive(Instant::now()) {
+        return Err("live output needs a responding window; try again".into());
     }
     driving.output.set_live(live);
     driving.note(DriveRecord::Output { live });

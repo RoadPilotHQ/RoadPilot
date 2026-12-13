@@ -36,6 +36,7 @@ export type StopCode =
   | 'invalidTelemetry'
   | 'notMoving'
   | 'manualSteering'
+  | 'interfaceSilent'
 
 export type PipeCode = 'idle' | 'connected' | 'unavailable' | 'failed'
 

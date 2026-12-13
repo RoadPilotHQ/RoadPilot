@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import type { DrivingSettings, DrivingStatus } from '@/domain/autonomy'
 
 /** The autonomous driving commands of `src-tauri/src/driving_app.rs`; injectable for tests. */
@@ -18,9 +19,14 @@ export interface DrivingBridge {
   stop(emergency: boolean): Promise<void>
   monitorAxis(device: string, axis: number, monitored: boolean): Promise<void>
   monitorMouse(monitored: boolean): Promise<void>
+  /**
+   * Answers the backend's pings for as long as the returned function is not called. The
+   * backend drives only while they are answered.
+   */
+  answerPings?(): () => void
 }
 
-const tauriBridge: DrivingBridge = {
+export const tauriBridge: DrivingBridge = {
   status: () => invoke<DrivingStatus>('driving_status'),
   configure: (settings) => invoke('driving_configure', { ...settings }),
   setRoute: (points, driven, closed) => invoke('driving_set_route', { points, driven, closed }),
@@ -29,6 +35,16 @@ const tauriBridge: DrivingBridge = {
   monitorAxis: (device, axis, monitored) =>
     invoke('driving_monitor_axis', { device, axis, monitored }),
   monitorMouse: (monitored) => invoke('driving_monitor_mouse', { monitored }),
+  // Answered from the event handler itself, on the page's thread: no timer (hidden windows
+  // throttle timers) and no worker (it would answer while the page hangs).
+  answerPings: () => {
+    const listening = listen<number>('driving:ping', (event) => {
+      void invoke('driving_heartbeat', { number: event.payload }).catch(() => {})
+    })
+    return () => {
+      void listening.then((unlisten) => unlisten()).catch(() => {})
+    }
+  },
 }
 
 /** `null` outside the desktop application: nothing can drive there. */

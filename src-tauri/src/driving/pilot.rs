@@ -189,6 +189,8 @@ pub enum Stop {
     NotMoving,
     /// The player steered, or steering could no longer be detected.
     ManualSteering,
+    /// The window stopped answering.
+    InterfaceSilent,
     /// Only refuses a start: hardly any route is left ahead.
     AtRouteEnd,
     /// Only refuses a start: a closed lap begins at its start line.
@@ -546,7 +548,13 @@ impl Pilot {
     /// (Holding the brake at a standstill could make an automatic gearbox reverse.)
     pub fn wants_disarm(&self) -> bool {
         match self.stop {
-            Some(Stop::DriverOverride | Stop::ManualSteering | Stop::InvalidTelemetry) => true,
+            Some(
+                Stop::DriverOverride
+                | Stop::ManualSteering
+                | Stop::InvalidTelemetry
+                | Stop::InterfaceSilent
+                | Stop::LiveOutputOff,
+            ) => true,
             Some(_) => self.telemetry.speed_mps.abs() < 0.2,
             None => false,
         }
@@ -730,7 +738,16 @@ impl Pilot {
     /// Nothing can be judged from a value that is not a number: release every pedal and
     /// centre the steering, without braking, and ask to be disarmed.
     pub(super) fn let_go(&mut self) -> ControlRequest {
-        self.stop = Some(Stop::InvalidTelemetry);
+        self.release(Stop::InvalidTelemetry)
+    }
+
+    pub(super) fn emergency_stopping(&self) -> bool {
+        self.stop == Some(Stop::Emergency)
+    }
+
+    /// Releases every axis for `reason`, without braking, and asks to be disarmed.
+    pub(super) fn release(&mut self, reason: Stop) -> ControlRequest {
+        self.stop = Some(reason);
         (self.throttle, self.brake, self.steering) = (0.0, 0.0, 0.0);
         self.integral = 0.0;
         self.setpoint = None;

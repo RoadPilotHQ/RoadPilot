@@ -876,6 +876,8 @@ export const en = {
   'autonomy.stopReason.invalidTelemetry': 'Invalid telemetry: control released.',
   'autonomy.stopReason.manualSteering':
     'You steered, or steering could no longer be detected: control released. Press Start to drive again.',
+  'autonomy.stopReason.interfaceSilent':
+    'RoadPilot’s window stopped responding: control released. Brake the truck yourself, then enable live output and start again.',
   'autonomy.stopReason.notMoving':
     'The truck did not move: check gear, engine and obstacles. Control released.',
 

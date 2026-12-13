@@ -43,6 +43,8 @@ export function DrivingProvider({
   const driven = lap !== null
   const closed = lap?.closed ?? false
 
+  useEffect(() => bridge?.answerPings?.(), [bridge])
+
   // The backend gets each route once, when it changes.
   useEffect(() => {
     bridge?.setRoute(points, driven, closed).catch((e: unknown) => setError(String(e)))
