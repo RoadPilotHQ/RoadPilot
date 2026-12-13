@@ -234,6 +234,7 @@ impl RequestSource for Source {
     }
 
     fn may_activate(&mut self, state: &VehicleState) -> bool {
+        self.driving.pilot().refusal = None;
         if self.driving.restart_held(Instant::now()) {
             return false;
         }
@@ -245,11 +246,11 @@ impl RequestSource for Source {
         {
             return false;
         }
-        let accepted = self
-            .driving
-            .pilot()
-            .engage_check(&observation(state))
-            .is_ok();
+        let accepted = {
+            let mut pilot = self.driving.pilot();
+            pilot.refusal = pilot.engage_check(&observation(state)).err();
+            pilot.refusal.is_none()
+        };
         if accepted {
             steering.clear();
         }
@@ -976,5 +977,22 @@ mod tests {
         assert!(rig.command(Command::Arm));
         assert!(!rig.command(Command::Activate));
         assert_eq!(rig.core.state(), State::Armed);
+    }
+
+    #[test]
+    fn a_refused_start_says_why_until_one_is_accepted() {
+        let mut rig = Rig::new();
+        rig.driving
+            .pilot()
+            .set_path(pilot::Path::driven([[400.0, -50.0], [100.0, -50.0]]));
+        rig.run(200);
+        assert!(rig.command(Command::Arm));
+        assert!(!rig.command(Command::Activate));
+        assert_eq!(rig.driving.pilot().refusal, Some(Stop::AtRouteEnd));
+        rig.driving
+            .pilot()
+            .set_path(pilot::Path::new([[110.0, -50.0], [-300.0, -50.0]]));
+        assert!(rig.command(Command::Activate));
+        assert_eq!(rig.driving.pilot().refusal, None);
     }
 }

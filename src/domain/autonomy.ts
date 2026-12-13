@@ -16,6 +16,8 @@ export type DrivingStateCode =
   | 'error'
 
 export type StopCode =
+  | 'atRouteEnd'
+  | 'notAtLapStart'
   | 'arrived'
   | 'requested'
   | 'emergency'
@@ -62,6 +64,8 @@ export interface EmergencyRecord {
 export interface DrivingStatus {
   state: DrivingStateCode
   live: boolean
+  /** Why the controller refused the last activation, if the route was the reason. */
+  startRefusal?: StopCode | null
   pipe: PipeCode
   messagesWritten: number
   hasRoute: boolean

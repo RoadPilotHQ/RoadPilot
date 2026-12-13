@@ -36,11 +36,20 @@ telemetry --> control core (40 ms)  <-- route, settings (from the UI, on change)
 
 The route planner leads from the truck to one destination, so it cannot plan a closed lap. For a test track, record the lap instead: **Driving → Autonomous driving → Test track lap**.
 
-1. Stand at a start line with control disabled, press _Record a lap_, drive one lap yourself, forwards, and press _Finish lap_ where you began. The telemetry position is stored every 2 m; no map package is involved.
-2. Tick _Drive the recorded lap instead of the planned route_. It is never ticked at the start of the application.
-3. Stand within 8 m of the start line, facing along the lap, and press _Start driving_.
+1. Stand at a start line with control disabled, press _Record a lap_, drive one lap yourself, forwards, and press _Finish lap_ where you began or just past it. The telemetry position is stored every 2 m; no map package is involved.
+2. Check the recording: length, points, tightest curve radius, distance from start to end, whether it is a closed lap, and any warnings. Press _Save lap_ or _Discard recording_. Nothing is stored before _Save lap_.
+3. Tick _Drive the recorded lap instead of the planned route_ at the saved lap. It is never ticked at the start of the application.
+4. Stand within 8 m of the start line, facing along the lap, and press _Start driving_.
 
-The recorded line is followed as it is (the lane offset does not apply). The truck slows for curves, and stops about 3 m before the recorded end, then releases and disarms. It drives **one** lap. A recording with a position jump, reversing or less than 200 m is not saved; a curve under 13 m radius is flagged, as the steering limit cannot follow it. One lap is stored, in the application's local storage, with its game.
+**Saved laps.** Every saved recording is a new entry in the application's local storage; none replaces another. _Delete lap_ asks for confirmation. A lap saved by an earlier version is carried over, and its old storage entry stays untouched. A stored list that cannot be read is not written over. A recording not yet saved is lost when RoadPilot closes.
+
+**Closed lap.** The end must be within 20 m of the start, head the same way (35°) and lead onto the start line (at most 4 m beside it). What was driven past the line is cut off, and the rest of the way is filled with a smooth curve. A closed lap starts only within 8 m of its start line; just before the line, where the previous lap ended, is fine. It drives **one** lap and stops about 3 m before the line, then releases and disarms.
+
+**Open recording.** Anything else can be saved, and is shown as not closed. It can be started anywhere along it, and the truck stops about 3 m before the recorded end.
+
+**Refused starts.** No drive begins with less than 10 m of a route ahead, or away from a closed lap's start line. The panel says which. This applies to planned routes too.
+
+The recorded line is followed as it is (the lane offset does not apply) and the truck slows for curves. A recording with a position jump, reversing or less than 200 m is not saved; a curve under 13 m radius is flagged, as the steering limit cannot follow it.
 
 ## Throttle and acceleration
 

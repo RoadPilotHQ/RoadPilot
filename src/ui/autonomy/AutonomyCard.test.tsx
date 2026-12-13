@@ -39,9 +39,12 @@ const status: DrivingStatus = {
   emergency: null,
 }
 
-async function open(takeover = status.takeover) {
+async function open(
+  takeover = status.takeover,
+  refusal: { startRefusal?: DrivingStatus['startRefusal']; refuseActivation?: boolean } = {},
+) {
   const driving: DrivingBridge = {
-    status: vi.fn(async () => ({ ...status, takeover })),
+    status: vi.fn(async () => ({ ...status, takeover, startRefusal: refusal.startRefusal })),
     configure: vi.fn(async () => {}),
     setRoute: vi.fn(async () => {}),
     setLive: vi.fn(async () => {}),
@@ -55,6 +58,13 @@ async function open(takeover = status.takeover) {
     getStatus: () => new Promise(() => {}),
     send: async (command) => {
       sent.push(command)
+      if (command === 'activate' && refusal.refuseActivation)
+        return {
+          command,
+          outcome: 'rejected',
+          rejection: { code: 'controller' as const },
+          state: 'armed' as const,
+        }
       return { command, outcome: 'accepted', rejection: null, state: null }
     },
   }
@@ -157,4 +167,16 @@ it('lists steering devices and lets the player choose what takes over', async ()
   expect(driving.monitorAxis).toHaveBeenCalledWith('xinput:0', 1, false)
   await click(card().getByRole('checkbox', { name: /Mouse/ }))
   expect(driving.monitorMouse).toHaveBeenCalledWith(true)
+})
+
+it('says why the controller refused to start', async () => {
+  const { click, card } = await open(status.takeover, {
+    startRefusal: 'notAtLapStart',
+    refuseActivation: true,
+  })
+  expect(card().queryByText(/Start refused/)).toBeNull()
+  await click(card().getByRole('button', { name: 'Start driving' }))
+  expect(card().getByRole('alert').textContent).toContain(
+    'Start refused: A closed lap starts at its start line.',
+  )
 })

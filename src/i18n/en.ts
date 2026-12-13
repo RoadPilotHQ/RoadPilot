@@ -878,19 +878,38 @@ export const en = {
   'autonomy.fault': 'Control released: {event}',
   'testLap.title': 'Test track lap',
   'testLap.none':
-    'No lap recorded. Stand at your start line, press Record, drive one lap yourself and finish where you began.',
+    'No lap saved. Stand at your start line, press Record, drive one lap yourself and finish where you began.',
   'testLap.record': 'Record a lap',
-  'testLap.again': 'Record again',
   'testLap.delete': 'Delete lap',
+  'testLap.confirmDelete': 'Delete this lap? This cannot be undone.',
+  'testLap.deleteForGood': 'Delete permanently',
+  'testLap.keep': 'Keep lap',
   'testLap.finish': 'Finish lap',
   'testLap.cancel': 'Cancel',
+  'testLap.save': 'Save lap',
+  'testLap.discard': 'Discard recording',
   'testLap.recording': 'Recording: {length} m. Drive the lap yourself, forwards only.',
-  'testLap.saved': '{game} lap: {length} m · tightest curve radius {radius} m',
+  'testLap.review': '{game} recording finished. Check it, then save or discard it.',
+  'testLap.name': '{game} lap · {date}',
+  'testLap.earlier': 'saved earlier',
+  'testLap.figures':
+    'Length {length} m · {points} points · tightest curve radius {radius} m · start to end {gap} m',
+  'testLap.closed': 'Closed lap: end and start are connected.',
+  'testLap.open.gap':
+    'Not a closed lap: it ends {gap} m from its start. The truck would stop where the recording ends.',
+  'testLap.open.direction':
+    'Not a closed lap: the end heads another way than the start. The truck would stop where the recording ends.',
+  'testLap.open.offset':
+    'Not a closed lap: the end runs beside the start line, not onto it. The truck would stop where the recording ends.',
   'testLap.tooTight':
     'A curve is tighter than RoadPilot can steer (13 m). Record the lap with a wider line.',
-  'testLap.open': 'The lap ends {gap} m from its start; the truck stops where the recording ends.',
   'testLap.use': 'Drive the recorded lap instead of the planned route',
   'testLap.toStart': 'Start line: {distance} m away. Stand within 8 m of it, facing along the lap.',
+  'testLap.toLine':
+    'Recording began {distance} m away. Stand on the line, facing along it, not at its end.',
+  'testLap.unreadable':
+    'The saved laps cannot be read. They are left as they are; nothing is saved or deleted.',
+  'testLap.storeFailed': 'The change could not be stored. Nothing was lost; try again.',
   'testLap.problem.tooShort': 'Not saved: the lap is shorter than 200 m.',
   'testLap.problem.jumped': 'Not usable: the truck position jumped. Cancel and record again.',
   'testLap.problem.reversed': 'Not usable: the truck reversed. Cancel and record again.',
@@ -947,6 +966,10 @@ export const en = {
   'autonomy.state.stopping': 'Stopping',
   'autonomy.state.emergencyStop': 'EMERGENCY STOP',
   'autonomy.state.error': 'Error — control released',
+  'autonomy.stopReason.atRouteEnd':
+    'The truck is at the end of the route. Drive back to where it begins.',
+  'autonomy.stopReason.notAtLapStart':
+    'A closed lap starts at its start line. Stand within 8 m of it, facing along the lap.',
   'autonomy.stopReason.arrived': 'Destination reached.',
   'autonomy.stopReason.requested': 'Stop requested.',
   'autonomy.stopReason.emergency': 'Emergency stop.',
@@ -1031,6 +1054,7 @@ export const en = {
   'control.stage.notTransmitted': 'Not transmitted (Dry Run)',
   'control.decisions': 'Recent decisions',
   'control.decisions.none': 'No decisions yet.',
+  'autonomy.startRefused': 'Start refused: {reason}',
   'control.reply.accepted': '{command}: accepted',
   'control.reply.rejected': '{command}: rejected – {reason}',
   'control.reply.pending': '{command}: requested, waiting for the control task',

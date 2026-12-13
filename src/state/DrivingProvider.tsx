@@ -39,13 +39,14 @@ export function DrivingProvider({
 
   // A chosen test lap takes the place of the planned route.
   const lap = useTestLap().route
-  const points = lap ?? route?.points ?? null
+  const points = lap?.points ?? route?.points ?? null
   const driven = lap !== null
+  const closed = lap?.closed ?? false
 
   // The backend gets each route once, when it changes.
   useEffect(() => {
-    bridge?.setRoute(points, driven).catch((e: unknown) => setError(String(e)))
-  }, [bridge, points, driven])
+    bridge?.setRoute(points, driven, closed).catch((e: unknown) => setError(String(e)))
+  }, [bridge, points, driven, closed])
 
   useEffect(() => {
     if (!bridge) return

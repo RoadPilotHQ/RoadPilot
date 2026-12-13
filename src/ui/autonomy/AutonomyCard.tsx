@@ -136,6 +136,13 @@ export function AutonomyCard() {
       {control.lastReply && control.lastReply.outcome !== 'accepted' ? (
         <p className="nav-hint">{replyText(f.t, control.lastReply)}</p>
       ) : null}
+      {status?.startRefusal && control.lastReply?.outcome === 'rejected' ? (
+        <p className="vehicle-param-error" role="alert">
+          {f.t('autonomy.startRefused', {
+            reason: f.t(`autonomy.stopReason.${status.startRefusal}`),
+          })}
+        </p>
+      ) : null}
       {controlState === 'fault' && safety ? (
         <p className="vehicle-param-error" role="alert">
           {f.t('autonomy.fault', { event: f.t(`control.event.${safety.code}`) })}

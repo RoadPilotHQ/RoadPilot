@@ -2,58 +2,49 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from 're
 import {
   addPosition,
   finishRecording,
-  parseLap,
-  type LapPoint,
   type LapProblem,
   type Recording,
+  type StoredLap,
   type TestLap,
 } from '@/domain/testLap'
 import { useDashboard } from './DashboardProvider'
-
-export const TEST_LAP_KEY = 'roadpilot.testlap.v1'
-
-function load(): TestLap | null {
-  try {
-    return parseLap(JSON.parse(localStorage.getItem(TEST_LAP_KEY) ?? 'null'))
-  } catch {
-    return null
-  }
-}
-
-function save(lap: TestLap | null): void {
-  try {
-    if (lap) localStorage.setItem(TEST_LAP_KEY, JSON.stringify(lap))
-    else localStorage.removeItem(TEST_LAP_KEY)
-  } catch {
-    // Best-effort, like the preferences: the lap stays for this session.
-  }
-}
+import { addLap, deleteLap, readLaps } from './testLapStore'
 
 interface TestLapValue {
-  lap: TestLap | null
+  /** Every saved lap, oldest first. */
+  laps: readonly StoredLap[]
+  unreadable: boolean
   recording: Recording | null
+  /** A finished recording the player has not yet saved or discarded. */
+  review: TestLap | null
   /** Why the last recording was not saved. */
   problem: LapProblem | null
+  /** The last attempt to save or delete did not reach the storage. */
+  storeFailed: boolean
   /** Live telemetry with a position, which recording needs. */
   canRecord: boolean
   /** The lap chosen as the route, while its game is the current one; otherwise `null`. */
-  route: readonly LapPoint[] | null
+  route: StoredLap | null
   start(): void
   finish(): void
   cancel(): void
-  remove(): void
+  save(): void
+  discard(): void
+  remove(id: string): void
   /** Never chosen at the start of the application. */
-  use(selected: boolean): void
+  use(id: string | null): void
 }
 
 const TestLapContext = createContext<TestLapValue | null>(null)
 
 export function TestLapProvider({ children }: { children: ReactNode }) {
   const { snapshot } = useDashboard()
-  const [lap, setLap] = useState(load)
+  const [{ laps, unreadable }, setLaps] = useState(readLaps)
   const [recording, setRecording] = useState<Recording | null>(null)
+  const [review, setReview] = useState<TestLap | null>(null)
   const [problem, setProblem] = useState<LapProblem | null>(null)
-  const [selected, setSelected] = useState(false)
+  const [storeFailed, setStoreFailed] = useState(false)
+  const [selected, setSelected] = useState<string | null>(null)
 
   const { game, position } = snapshot
   const live = snapshot.mode === 'live' && snapshot.connection === 'connected'
@@ -63,43 +54,59 @@ export function TestLapProvider({ children }: { children: ReactNode }) {
     if (next !== recording) setRecording(next)
   }
 
-  const route = selected && lap && (game === null || game === lap.game) ? lap.points : null
+  const chosen = laps.find((lap) => lap.id === selected) ?? null
+  const route = chosen && (game === null || game === chosen.game) ? chosen : null
   const canRecord = live && game !== null && position !== null
 
   const value = useMemo<TestLapValue>(
     () => ({
-      lap,
+      laps,
+      unreadable,
       recording,
+      review,
       problem,
+      storeFailed,
       canRecord,
       route,
       start: () => {
-        if (!game) return
+        // A finished recording is never replaced by a new one.
+        if (!game || recording || review) return
         setProblem(null)
-        setSelected(false)
+        setStoreFailed(false)
+        setSelected(null)
         setRecording({ game, points: [], problem: null })
       },
       finish: () => {
         if (!recording) return
         setRecording(null)
         const result = finishRecording(recording)
-        if ('problem' in result) {
-          // The previously saved lap stays.
-          setProblem(result.problem)
-          return
-        }
-        save(result)
-        setLap(result)
+        if ('problem' in result) setProblem(result.problem)
+        else setReview(result)
       },
       cancel: () => setRecording(null),
-      remove: () => {
-        save(null)
-        setLap(null)
-        setSelected(false)
+      save: () => {
+        if (!review) return
+        // Kept for another attempt if it cannot be stored.
+        const added = addLap(review)
+        setStoreFailed(!added)
+        if (!added) return
+        setReview(null)
+        setLaps(readLaps())
+      },
+      discard: () => {
+        setReview(null)
+        setStoreFailed(false)
+      },
+      remove: (id) => {
+        const ok = deleteLap(id)
+        setStoreFailed(!ok)
+        if (!ok) return
+        if (id === selected) setSelected(null)
+        setLaps(readLaps())
       },
       use: setSelected,
     }),
-    [lap, recording, problem, canRecord, route, game],
+    [laps, unreadable, recording, review, problem, storeFailed, canRecord, route, game, selected],
   )
 
   return <TestLapContext.Provider value={value}>{children}</TestLapContext.Provider>

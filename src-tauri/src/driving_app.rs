@@ -7,7 +7,7 @@ use crate::control::status::StateCode;
 use crate::control::supervisor::Command;
 use crate::control_app::{ControlSlot, OutcomeCode};
 use crate::driving::devices::DeviceStatus;
-use crate::driving::pilot::{Path, Settings, Telemetry};
+use crate::driving::pilot::{Path, Settings, Stop, Telemetry};
 use crate::driving::{
     Driving, DrivingState, EmergencyRecord, MAX_LANE_OFFSET_M, MAX_TARGET_KMH, MIN_TARGET_KMH,
     StopOutcome, driving_state, request_stop,
@@ -37,6 +37,8 @@ pub struct TakeoverStatus {
 pub struct DrivingStatus {
     state: DrivingState,
     live: bool,
+    /// Why the controller refused the last start.
+    start_refusal: Option<Stop>,
     pipe: &'static str,
     messages_written: u64,
     has_route: bool,
@@ -51,13 +53,19 @@ pub struct DrivingStatus {
 
 fn status_of(driving: &Driving, slot: &ControlSlot) -> DrivingStatus {
     let control = slot.status();
-    let (has_route, settings, telemetry) = {
+    let (has_route, settings, telemetry, start_refusal) = {
         let pilot = driving.pilot();
-        (pilot.has_path(), pilot.settings(), pilot.telemetry())
+        (
+            pilot.has_path(),
+            pilot.settings(),
+            pilot.telemetry(),
+            pilot.refusal,
+        )
     };
     DrivingStatus {
         state: driving_state(&control, has_route, &telemetry),
         live: driving.output.is_live(),
+        start_refusal,
         pipe: match driving.output.pipe() {
             PipeState::Idle => "idle",
             PipeState::Connected => "connected",
@@ -120,21 +128,30 @@ pub fn driving_configure(
     Ok(())
 }
 
-/// The route as `[x, z]` points, or none. `driven` marks a line recorded from the truck.
+/// The route as `[x, z]` points, or none. `driven` marks a line recorded from the truck,
+/// `closed` one whose end leads back to its start.
 #[tauri::command]
 pub fn driving_set_route(
     driving: tauri::State<'_, Driving>,
     points: Option<Vec<[f32; 2]>>,
     driven: Option<bool>,
+    closed: Option<bool>,
 ) -> Result<(), String> {
-    let new = if driven == Some(true) {
-        Path::driven
-    } else {
-        Path::new
+    let new = match (driven, closed) {
+        (Some(true), Some(true)) => Path::lap,
+        (Some(true), _) => Path::driven,
+        _ => Path::new,
     };
     let path = match points {
         Some(p) if p.len() > MAX_ROUTE_POINTS => return Err("route too long".into()),
-        Some(p) => Some(new(p).ok_or("route has no usable points")?),
+        Some(p) => match new(p) {
+            Some(path) => Some(path),
+            None => {
+                // The earlier route must not stay in place of the one that was refused.
+                driving.pilot().set_path(None);
+                return Err("route has no usable points".into());
+            }
+        },
         None => None,
     };
     driving.pilot().set_path(path);

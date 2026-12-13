@@ -34,6 +34,10 @@ const CURVE_STEP_M: f32 = 4.0;
 /// Engaging is refused further from the path than this, or turned further away.
 pub const ENGAGE_MAX_OFFSET_M: f32 = 8.0;
 pub const ENGAGE_MAX_HEADING_DEG: f32 = 35.0;
+/// The ends of a closed lap may be this far apart.
+pub const MAX_CLOSE_M: f32 = 20.0;
+/// No drive begins with less of the route than this ahead: it would be over at once.
+const MIN_REMAINING_M: f32 = 10.0;
 /// Driving further from the path than this ends in a controlled stop.
 pub const MAX_OFFSET_M: f32 = 12.0;
 /// Full-scale brake deceleration assumed for planned braking.
@@ -181,6 +185,10 @@ pub enum Stop {
     NotMoving,
     /// The player steered, or steering could no longer be detected.
     ManualSteering,
+    /// Only refuses a start: hardly any route is left ahead.
+    AtRouteEnd,
+    /// Only refuses a start: a closed lap begins at its start line.
+    NotAtLapStart,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -207,6 +215,8 @@ pub struct Path {
     /// Recorded from the truck itself: it is followed as it is, without a lane offset, and may
     /// be a lap that ends where it starts.
     driven: bool,
+    /// A driven lap whose last point is its first one again.
+    closed: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -253,6 +263,33 @@ impl Path {
             driven: true,
             ..path
         })
+    }
+
+    /// A closed lap, driven once from its start line round to it. `None` if the ends are too
+    /// far apart to be joined.
+    pub fn lap(points: impl IntoIterator<Item = [f32; 2]>) -> Option<Self> {
+        let mut points: Vec<[f32; 2]> = points.into_iter().collect();
+        let (first, last) = (*points.first()?, *points.last()?);
+        // Not `>`: a value that is not a number must not pass.
+        if !matches!(
+            (last[0] - first[0])
+                .hypot(last[1] - first[1])
+                .partial_cmp(&MAX_CLOSE_M),
+            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+        ) {
+            return None;
+        }
+        points.push(first);
+        Self::driven(points).map(|path| Self {
+            closed: true,
+            ..path
+        })
+    }
+
+    /// Where a drive on a closed lap begins: on its first metres, never on its last ones,
+    /// which lead to the same place.
+    fn start_of_lap(&self, x: f32, z: f32) -> Option<Projection> {
+        self.project(x, z, 0.0, ENGAGE_MAX_OFFSET_M)
     }
 
     /// Where a drive begins on a driven line: the first stretch within engaging distance and
@@ -375,6 +412,8 @@ pub struct Pilot {
     path: Option<Path>,
     along: Option<f32>,
     stop: Option<Stop>,
+    /// Why the last start was refused, for the application to say.
+    pub refusal: Option<Stop>,
     throttle: f32,
     brake: f32,
     integral: f32,
@@ -409,6 +448,7 @@ impl Pilot {
     pub fn set_path(&mut self, path: Option<Path>) {
         self.path = path;
         self.along = None;
+        self.refusal = None;
     }
 
     pub fn has_path(&self) -> bool {
@@ -422,7 +462,13 @@ impl Pilot {
     /// Whether driving may be engaged from this observation.
     pub fn engage_check(&self, o: &Observation) -> Result<(), Stop> {
         let path = self.path.as_ref().ok_or(Stop::NoRoute)?;
-        let p = if path.driven {
+        let p = if path.closed {
+            let [x, z] = path.points[0];
+            if (o.x - x).hypot(o.z - z) > ENGAGE_MAX_OFFSET_M {
+                return Err(Stop::NotAtLapStart);
+            }
+            path.start_of_lap(o.x, o.z).ok_or(Stop::NoRoute)?
+        } else if path.driven {
             path.acquire(o.x, o.z, o.heading_deg)
                 .ok_or(Stop::OffRoute)?
         } else {
@@ -433,6 +479,9 @@ impl Pilot {
             || wrap(p.heading_deg - o.heading_deg).abs() > ENGAGE_MAX_HEADING_DEG
         {
             return Err(Stop::OffRoute);
+        }
+        if !path.closed && path.length() - p.along < MIN_REMAINING_M {
+            return Err(Stop::AtRouteEnd);
         }
         if o.parking_brake {
             return Err(Stop::ParkingBrake);
@@ -542,6 +591,7 @@ impl Pilot {
 
         let projection = self.path.as_ref().and_then(|path| match self.along {
             Some(a) => path.project(o.x, o.z, a - 20.0, a + 60.0),
+            None if path.closed => path.start_of_lap(o.x, o.z),
             None if path.driven => path
                 .acquire(o.x, o.z, o.heading_deg)
                 .or_else(|| path.project(o.x, o.z, 0.0, path.length())),
@@ -1633,5 +1683,86 @@ mod tests {
         );
         assert!(Path::new([[0.0, 0.0]]).is_none());
         assert!(Path::new([[0.0, 0.0], [f32::NAN, 1.0]]).is_none());
+    }
+
+    /// The lap of [`lap`], its recording ended 14 m before the start line.
+    fn short_lap() -> Vec<[f32; 2]> {
+        let mut points = lap();
+        while points.last().is_some_and(|p| p[0].hypot(p[1]) < 13.0) {
+            points.pop();
+        }
+        points
+    }
+
+    fn on_lap() -> Pilot {
+        let mut p = Pilot::default();
+        p.set_path(Path::lap(short_lap()));
+        p
+    }
+
+    #[test]
+    fn a_closed_lap_is_joined_and_starts_only_at_its_start_line() {
+        let path = Path::lap(short_lap()).unwrap();
+        assert!(path.closed);
+        assert_eq!(path.points.first(), path.points.last());
+        assert!(
+            Path::lap([[0.0, 0.0], [0.0, -300.0]]).is_none(),
+            "ends apart"
+        );
+        assert!(Path::lap([[f32::NAN, 0.0], [0.0, -1.0]]).is_none());
+
+        let p = on_lap();
+        // At the line, and where a lap just driven leaves the truck: a few metres before it.
+        for z in [0.0, -5.0, 3.0, 7.0] {
+            let o = Truck::at(0.0, z, 0.0).o;
+            assert_eq!(p.engage_check(&o), Ok(()), "{z}");
+        }
+        for (x, z) in [(0.0, -60.0), (0.0, 30.0)] {
+            let o = Truck::at(x, z, 0.0).o;
+            assert_eq!(p.engage_check(&o), Err(Stop::NotAtLapStart), "{x} {z}");
+        }
+        let turned = Truck::at(0.0, 0.0, 180.0).o;
+        assert_eq!(p.engage_check(&turned), Err(Stop::OffRoute));
+    }
+
+    #[test]
+    fn a_start_before_the_line_drives_the_whole_lap_and_can_be_repeated() {
+        let mut p = on_lap();
+        let mut truck = Truck::at(0.0, 4.0, 0.0);
+        for round in 0..2 {
+            assert_eq!(p.engage_check(&truck.o), Ok(()), "round {round}");
+            p.reset();
+            p.step(&truck.o);
+            assert!(p.telemetry().along_m < 8.0);
+            assert_eq!(p.telemetry().stop, None, "not arrived at once");
+            let (worst, _, _) = drive(&mut p, &mut truck, 20_000);
+            let t = p.telemetry();
+            assert_eq!(t.stop, Some(Stop::Arrived), "round {round}: {t:?}");
+            assert!(
+                t.along_m > t.length_m - 8.0,
+                "{} of {}",
+                t.along_m,
+                t.length_m
+            );
+            assert!(worst < 2.0, "{worst} m off");
+            assert!(
+                truck.o.x.hypot(truck.o.z) < 8.0,
+                "{} {}",
+                truck.o.x,
+                truck.o.z
+            );
+            truck.o.speed_mps = 0.0;
+        }
+    }
+
+    #[test]
+    fn no_drive_begins_at_the_end_of_a_route() {
+        let end = Truck::at(0.0, -297.0, 0.0).o;
+        for path in [Path::new, Path::driven] {
+            let mut p = Pilot::default();
+            p.set_path(path([[0.0, 0.0], [0.0, -150.0], [0.0, -300.0]]));
+            assert_eq!(p.engage_check(&end), Err(Stop::AtRouteEnd));
+            assert_eq!(p.engage_check(&Truck::at(0.0, 0.0, 0.0).o), Ok(()));
+        }
     }
 }
