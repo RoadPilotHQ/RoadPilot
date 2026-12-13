@@ -889,6 +889,8 @@ export const en = {
   'testLap.save': 'Save lap',
   'testLap.discard': 'Discard recording',
   'testLap.recording': 'Recording: {length} m. Drive the lap yourself, forwards only.',
+  'testLap.recordingToStart': 'Start of this recording: {distance} m away in a straight line.',
+  'testLap.recordingNoPosition': 'Distance to the start unknown: no position from the telemetry.',
   'testLap.review': '{game} recording finished. Check it, then save or discard it.',
   'testLap.name': '{game} lap · {date}',
   'testLap.earlier': 'saved earlier',

@@ -1,5 +1,12 @@
 import { useState } from 'react'
-import { lapFigures, lapLength, TEST_LAP, type StoredLap, type TestLap } from '@/domain/testLap'
+import {
+  lapFigures,
+  lapLength,
+  TEST_LAP,
+  type Recording,
+  type StoredLap,
+  type TestLap,
+} from '@/domain/testLap'
 import { useDashboard } from '@/state/DashboardProvider'
 import { useTestLap } from '@/state/TestLapProvider'
 import { useVehicleFormat } from '../vehicle/format'
@@ -94,6 +101,25 @@ function SavedLap({ lap }: { lap: StoredLap }) {
   )
 }
 
+/** The straight distance back to where the running recording began. */
+function ToRecordingStart({ recording }: { recording: Recording }) {
+  const f = useVehicleFormat()
+  const { mode, connection, game, position } = useDashboard().snapshot
+  const first = recording.points[0]
+  const known = mode === 'live' && connection === 'connected' && game === recording.game
+  return (
+    <p className="note" data-testid="test-lap-to-start">
+      {first && position && known
+        ? f.t('testLap.recordingToStart', {
+            distance: f.number(
+              Math.round(Math.hypot(position.x - first[0], position.z - first[1])),
+            ),
+          })
+        : f.t('testLap.recordingNoPosition')}
+    </p>
+  )
+}
+
 /** Records test-track laps and chooses one as the route. Only while control is disabled. */
 export function TestLapPanel({ disabled }: { disabled: boolean }) {
   const f = useVehicleFormat()
@@ -127,6 +153,7 @@ export function TestLapPanel({ disabled }: { disabled: boolean }) {
               length: f.number(Math.round(lapLength(t.recording.points))),
             })}
           </p>
+          <ToRecordingStart recording={t.recording} />
           {t.recording.problem ? (
             <p className="vehicle-param-error" role="alert">
               {f.t(`testLap.problem.${t.recording.problem}`)}

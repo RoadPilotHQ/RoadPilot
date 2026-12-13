@@ -36,14 +36,14 @@ telemetry --> control core (40 ms)  <-- route, settings (from the UI, on change)
 
 The route planner leads from the truck to one destination, so it cannot plan a closed lap. For a test track, record the lap instead: **Driving → Autonomous driving → Test track lap**.
 
-1. Stand at a start line with control disabled, press _Record a lap_, drive one lap yourself, forwards, and press _Finish lap_ where you began or just past it. The telemetry position is stored every 2 m; no map package is involved.
+1. Stand at a start line with control disabled, press _Record a lap_, drive one lap yourself, forwards, and press _Finish lap_ where you began or past it. While recording, the panel shows the straight distance back to the start. The telemetry position is stored every 2 m, with the time the frame was received and the speed where the telemetry gives them; no map package is involved.
 2. Check the recording: length, points, tightest curve radius, distance from start to end, whether it is a closed lap, and any warnings. Press _Save lap_ or _Discard recording_. Nothing is stored before _Save lap_.
 3. Tick _Drive the recorded lap instead of the planned route_ at the saved lap. It is never ticked at the start of the application.
 4. Stand within 8 m of the start line, facing along the lap, and press _Start driving_.
 
 **Saved laps.** Every saved recording is a new entry in the application's local storage; none replaces another. _Delete lap_ asks for confirmation. A lap saved by an earlier version is carried over, and its old storage entry stays untouched. A stored list that cannot be read is not written over. A recording not yet saved is lost when RoadPilot closes.
 
-**Closed lap.** The end must be within 20 m of the start, head the same way (35°) and lead onto the start line (at most 4 m beside it). What was driven past the line is cut off, and the rest of the way is filled with a smooth curve. A closed lap starts only within 8 m of its start line; just before the line, where the previous lap ended, is fine. It drives **one** lap and stops about 3 m before the line, then releases and disarms.
+**Closed lap.** The start line runs across the first recorded point. The first time the recording passes it again in the same direction (35°) and at most 4 m beside the start, after at least 200 m, ends the lap there; what was driven further is cut off, however far. A recording that does not reach the line must end within 20 m of the start, head the same way and lead onto it. The rest of the way is filled with a smooth curve; if the two ends are offset sideways, up to 20 m are cut back to make room for it, and if that is not enough the lap stays open. A track that passes its own start line this way in the middle of a lap is cut there: check the length before saving. A closed lap starts only within 8 m of its start line; just before the line, where the previous lap ended, is fine. It drives **one** lap and stops about 3 m before the line, then releases and disarms.
 
 **Open recording.** Anything else can be saved, and is shown as not closed. It can be started anywhere along it, and the truck stops about 3 m before the recorded end.
 

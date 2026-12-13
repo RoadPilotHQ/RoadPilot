@@ -46,11 +46,14 @@ export function TestLapProvider({ children }: { children: ReactNode }) {
   const [storeFailed, setStoreFailed] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
 
-  const { game, position } = snapshot
+  const { game, position, telemetry, vehicle } = snapshot
   const live = snapshot.mode === 'live' && snapshot.connection === 'connected'
   // Added while rendering, like the route progress: every snapshot renders once.
   if (recording && live && game && position) {
-    const next = addPosition(recording, game, position)
+    const next = addPosition(recording, game, position, {
+      atMs: telemetry?.receivedAtUnixMs,
+      speedKmh: vehicle?.speedKmh,
+    })
     if (next !== recording) setRecording(next)
   }
 
@@ -74,7 +77,7 @@ export function TestLapProvider({ children }: { children: ReactNode }) {
         setProblem(null)
         setStoreFailed(false)
         setSelected(null)
-        setRecording({ game, points: [], problem: null })
+        setRecording({ game, points: [], samples: [], problem: null })
       },
       finish: () => {
         if (!recording) return

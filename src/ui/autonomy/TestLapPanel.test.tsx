@@ -135,6 +135,95 @@ describe('closing a lap', () => {
   })
 })
 
+describe('passing the start line', () => {
+  const full = circle(50)
+  /** North for 300 m, then back south well beside it, ending 60 m short of the start line. */
+  const around: LapPoint[] = [
+    ...line(151),
+    ...Array.from({ length: 49 }, (_, i): LapPoint => [2 * (i + 1), -300]),
+    ...Array.from({ length: 181 }, (_, i): LapPoint => [100, -300 + 2 * i]),
+    ...Array.from({ length: 48 }, (_, i): LapPoint => [98 - 2 * i, 60]),
+  ]
+  /** Up to the start line again from behind, `beside` metres off the first pass. */
+  const approach = (beside: number, toZ: number): LapPoint[] =>
+    Array.from({ length: (60 - toZ) / 2 + 1 }, (_, i) => [beside, 60 - 2 * i])
+
+  it('closes a lap driven far past the line and cuts it there', () => {
+    const lap = closeLap([...full, ...full.slice(0, 30)])
+    expect(lap.gapM).toBeGreaterThan(50)
+    expect(lap).toMatchObject({ closed: true, openReason: null })
+    expect(lap.points).toEqual(closeLap([...full, ...full.slice(0, 6)]).points)
+    expect(lapLength(lap.points)).toBeLessThan(316)
+  })
+
+  it('joins a pass beside the start with a curve that can be steered', () => {
+    const lap = closeLap([...around, ...approach(3, -60)])
+    expect(lap.closed).toBe(true)
+    // Around the joint: the end of the lap and its first metres.
+    const joint = [...lap.points.slice(-20), ...lap.points.slice(0, 10)]
+    expect(tightestRadius(joint)!).toBeGreaterThan(13)
+    expect(Math.min(...lap.points.slice(-20).map(([, z]) => z))).toBeGreaterThanOrEqual(0)
+  })
+
+  it('stays open where the recording comes near the start without passing it on the line', () => {
+    // Short of the line by 36 m.
+    expect(closeLap([...around, ...approach(0, 36)])).toMatchObject({
+      closed: false,
+      openReason: 'gap',
+    })
+    // Past it, but 8 m beside it.
+    const beside = [...around, ...approach(8, -60)]
+    expect(closeLap(beside)).toMatchObject({ closed: false, openReason: 'offset' })
+    expect(closeLap(beside).points).toBe(beside)
+  })
+
+  it('does not count a pass in the other direction', () => {
+    // North, around and southwards through the start.
+    const lap: LapPoint[] = [
+      ...line(151),
+      ...Array.from({ length: 49 }, (_, i): LapPoint => [2 * (i + 1), -300]),
+      ...Array.from({ length: 75 }, (_, i): LapPoint => [100, -298 + 2 * i]),
+      ...Array.from({ length: 49 }, (_, i): LapPoint => [98 - 2 * i, -150]),
+      ...Array.from({ length: 105 }, (_, i): LapPoint => [1, -148 + 2 * i]),
+    ]
+    expect(closeLap(lap)).toMatchObject({ closed: false, openReason: 'direction' })
+    expect(closeLap(lap).points).toBe(lap)
+  })
+
+  it('keeps time and speed with each point, and nothing where telemetry gave nothing', () => {
+    let r = addPosition(empty, 'ats', { x: 0, z: 0 }, { atMs: 1000, speedKmh: 30 })
+    r = addPosition(r, 'ats', { x: 0, z: -3 }, { atMs: 1100, speedKmh: null })
+    r = addPosition(r, 'ats', { x: 0, z: -6 }, { speedKmh: NaN })
+    expect(r.samples).toEqual([
+      [1000, 30],
+      [1100, null],
+      [null, null],
+    ])
+    const samples = full.concat(full.slice(0, 30)).map((_, i): [number, number] => [i, 30])
+    const lap = closeLap([...full, ...full.slice(0, 30)], samples)
+    expect(lap.samples!.length).toBe(lap.points.length)
+    expect(lap.samples![0]).toEqual([0, 30])
+    expect(lap.samples!.at(-1)).toEqual([null, null])
+  })
+
+  it('reads stored laps with, without and with unusable samples', () => {
+    const points = circle(40)
+    const lap = {
+      game: 'ats',
+      ...closeLap(
+        points,
+        points.map((_, i) => [i, null]),
+      ),
+    }
+    expect(parseLap(JSON.parse(JSON.stringify(lap)))).toEqual(lap)
+    const { samples, ...bare } = lap
+    expect(samples).toBeDefined()
+    expect(parseLap(bare)).toEqual(bare)
+    expect(parseLap({ ...lap, samples: [[1, 2]] })).toEqual(bare)
+    expect(parseLap({ ...lap, samples: 'x' })).toEqual(bare)
+  })
+})
+
 describe('saved test laps', () => {
   beforeEach(() => localStorage.clear())
   const lap = () => ({ game: 'ats' as const, ...closeLap(circle(40)) })
@@ -274,6 +363,18 @@ describe('test lap panel', () => {
     addLap({ game: 'ats', ...closeLap(circle(40)) }, 1)
     const app = await open()
     expect(app.card().getByRole('checkbox', { name: /Drive the recorded lap/ })).not.toBeChecked()
+  })
+
+  it('shows the distance to the start while recording, or that it is unknown', async () => {
+    const app = await open()
+    await app.at([0, 0])
+    await app.click('Record a lap')
+    await app.at([0, -30])
+    await app.at([0, -45])
+    const shown = () => app.card().getByTestId('test-lap-to-start').textContent
+    expect(shown()).toContain('45 m away')
+    await app.send({ status: 'connected', game: 'ats', data: { ...fullData(), position: null } })
+    expect(shown()).toContain('unknown')
   })
 
   it('says why a recording was not saved', async () => {
