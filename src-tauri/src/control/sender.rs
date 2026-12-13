@@ -394,6 +394,21 @@ impl<S: MessageSink> ControlCore<S> {
         if let Reason::Safety(event) = transition.reason {
             self.last_safety_event = Some((event, now));
         }
+        // A drive that ended, however it ended, and every safety event take live output
+        // away; the next drive needs the player to enable it again. A refused start (Armed,
+        // then disarmed by the operator) keeps it.
+        if transition.from == super::supervisor::State::Active
+            || transition.to == super::supervisor::State::Fault
+            || matches!(transition.reason, Reason::Safety(_))
+        {
+            self.revoke_output();
+        }
+    }
+
+    fn revoke_output(&self) {
+        if let Some(gate) = &self.gate {
+            gate.parts.output.revoke();
+        }
     }
 
     fn report(&mut self, now: Instant, event: SafetyEvent) -> Option<Transition> {
@@ -772,6 +787,12 @@ impl<S: MessageSink> ControlCore<S> {
             transition = transition.or(Some(t));
         }
 
+        // Without telemetry nothing can be driven, so live output does not stay selected
+        // over a lost connection either.
+        if !self.supervisor.permits_output() && connection_lost(&assessment) {
+            self.revoke_output();
+        }
+
         // 4. The heartbeat the independent watchdog observes.
         self.watchdog.heartbeat.beat(now);
         if let Some(gate) = &self.gate {
@@ -878,6 +899,18 @@ impl<S: MessageSink> ControlCore<S> {
         };
         self.log.decision(now, DecisionEvent::Shutdown { disarm });
         ShutdownReport { transition, disarm }
+    }
+}
+
+/// How old the newest telemetry may get, while nothing drives, before it counts as lost and
+/// live output is taken away. A drive ends far earlier, at the freshness limit.
+const LIVE_LOSS_LIMIT: Duration = Duration::from_secs(1);
+
+fn connection_lost(assessment: &Assessment) -> bool {
+    match assessment {
+        Assessment::Unusable(Unusable::NoFrame) => true,
+        Assessment::Unusable(Unusable::Stale { age }) => *age > LIVE_LOSS_LIMIT,
+        _ => false,
     }
 }
 

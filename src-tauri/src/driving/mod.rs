@@ -827,6 +827,14 @@ mod tests {
     /// A test pipe in the plugin's place, so that the bytes of a live drive can be read. The
     /// monitor has been proven and control is Active.
     fn live_on_test_pipe(name: &'static str) -> (NamedPipeServer, Rig) {
+        live_with(name, |_| {})
+    }
+
+    /// Like [`live_on_test_pipe`], with `before` applied to the detection ahead of the drive.
+    fn live_with(
+        name: &'static str,
+        before: impl FnOnce(&SteeringMonitor),
+    ) -> (NamedPipeServer, Rig) {
         let server = ServerOptions::new()
             .pipe_mode(PipeMode::Message)
             .access_outbound(false)
@@ -841,6 +849,7 @@ mod tests {
             ..pilot::Settings::default()
         });
         prove(&rig.driving.steering);
+        before(&rig.driving.steering);
         rig.driving.output.set_live(true);
         rig.run(200);
         assert!(rig.command(Command::Arm));
@@ -947,11 +956,17 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn sustained_steering_needs_a_new_start_after_it_ends() {
-        let (_server, mut rig) = live_on_test_pipe(r"\\.\pipe\roadpilot-test-takeover-held");
+        let name = r"\\.\pipe\roadpilot-test-takeover-held";
+        let (_server, mut rig) = live_on_test_pipe(name);
         rig.keys = LEFT;
         rig.run(1_000);
         assert_eq!(rig.core.state(), State::Disabled);
-        // While the key is down a new drive is refused.
+        assert!(
+            !rig.driving.output.is_live(),
+            "the takeover took live output away"
+        );
+        // While the key is down a new drive is refused, even with live output enabled again.
+        rig.driving.output.set_live(true);
         assert!(rig.command(Command::Arm));
         assert!(!rig.command(Command::Activate));
         assert_eq!(rig.core.state(), State::Armed);
@@ -959,7 +974,10 @@ mod tests {
         rig.keys = Keys::default();
         rig.run(1_000);
         assert_eq!(rig.core.state(), State::Disabled, "no automatic resume");
-        // Only the player's own arm and activation start again.
+        // The refused start changed nothing; only the player's own arm and activation start.
+        assert!(rig.driving.output.is_live());
+        // The port closed its connection; the plugin accepts the next one.
+        let _next = test_pipe(name);
         assert!(rig.command(Command::Arm));
         assert!(rig.command(Command::Activate));
         rig.run(200);
@@ -997,12 +1015,7 @@ mod tests {
             (r"\\.\pipe\roadpilot-test-pad-left", PAD_X, -0.5, true),
             (r"\\.\pipe\roadpilot-test-pad-right", PAD_X, 0.5, false),
         ] {
-            let (mut server, mut rig) = live_on_test_pipe(name);
-            prove_device(&rig.driving.steering, axis);
-            // Proving counted as steering; the player starts again.
-            rig.run(48);
-            assert_eq!(rig.core.state(), State::Disabled);
-            assert!(rig.command(Command::Arm) && rig.command(Command::Activate));
+            let (mut server, mut rig) = live_with(name, |steering| prove_device(steering, axis));
             rig.run(1_500);
             // Drift and noise change nothing.
             rig.driving.steering.axis("d", 1, 0.03, true);
@@ -1107,7 +1120,10 @@ mod tests {
         rig.alter = |f| f.truck.as_mut().unwrap().speed_mps = Some(0.0);
         rig.run(200);
         assert_eq!(rig.core.state(), State::Disabled);
-        assert!(rig.driving.output.is_live(), "the choice stays");
+        assert!(
+            !rig.driving.output.is_live(),
+            "the next drive needs it enabled again"
+        );
         // Only a new Arm and Activate by the player, and not within the hold.
         assert!(rig.command(Command::Arm));
         assert!(!rig.command(Command::Activate));
@@ -1123,6 +1139,7 @@ mod tests {
         rig.mute = true;
         rig.run(400);
         assert_eq!(rig.core.state(), State::Fault);
+        assert!(!rig.driving.output.is_live());
         let written = rig.driving.output.written();
         rig.mute = false;
         rig.run(1_000);
@@ -1143,7 +1160,32 @@ mod tests {
         rig.core.note_feed(false, rig.now());
         rig.run(200);
         assert_eq!(rig.core.state(), State::Fault);
+        assert!(!rig.driving.output.is_live());
         assert_released_on_the_wire(&mut server, &mut rig).await;
+    }
+
+    #[test]
+    fn lost_telemetry_takes_live_output_away_also_while_nothing_drives() {
+        let mut rig = Rig::new();
+        rig.run(200);
+        rig.driving.output.set_live(true);
+        rig.run(200);
+        assert!(rig.driving.output.is_live(), "kept while telemetry runs");
+        rig.mute = true;
+        rig.run(600);
+        assert!(
+            rig.driving.output.is_live(),
+            "a short gap changes nothing while nothing drives"
+        );
+        rig.run(800);
+        assert!(!rig.driving.output.is_live());
+        rig.mute = false;
+        rig.run(1_000);
+        assert!(
+            !rig.driving.output.is_live(),
+            "never enabled again by itself"
+        );
+        assert_eq!(rig.core.state(), State::Disabled);
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -1160,6 +1202,7 @@ mod tests {
             }
             rig.run(48);
             assert_eq!(rig.core.state(), State::Disabled);
+            assert!(!rig.driving.output.is_live());
             assert_released_on_the_wire(&mut server, &mut rig).await;
         }
     }

@@ -229,11 +229,16 @@ pub fn driving_monitor_mouse(
 pub async fn stop_driving(driving: &Driving, slot: &ControlSlot, emergency: bool) {
     let number = emergency.then(|| driving.emergency_pressed());
     let outcome = if request_stop(driving, &slot.status(), emergency) {
+        // Live output stays until the truck stands; the end of the drive takes it away.
         StopOutcome::Braking
-    } else if slot.command(Command::Disarm).await.outcome == OutcomeCode::Accepted {
-        StopOutcome::Disarmed
     } else {
-        StopOutcome::Unconfirmed
+        // Nothing brakes: live output goes at once, whatever the control loop answers.
+        driving.output.revoke();
+        if slot.command(Command::Disarm).await.outcome == OutcomeCode::Accepted {
+            StopOutcome::Disarmed
+        } else {
+            StopOutcome::Unconfirmed
+        }
     };
     if let Some(number) = number {
         driving.emergency_done(number, outcome);

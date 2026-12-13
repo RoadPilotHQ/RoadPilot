@@ -1,7 +1,7 @@
 //! The only code that writes to the input plugin. It is a port of the output gate, so only the
 //! gate thread can reach it, and it stays closed until live output is selected.
 
-use super::super::protocol::MESSAGE_LEN;
+use super::super::protocol::{MESSAGE_LEN, WireMessage, encode};
 use super::super::sink::{Delivery, OperatingMode};
 use super::{OutputPort, sealed};
 use std::fs::{File, OpenOptions};
@@ -47,7 +47,14 @@ impl OutputSwitch {
         self.live.load(SeqCst)
     }
 
-    /// Callers change this only while control is disabled.
+    /// Takes live output away at once, from any thread and in any state: no further command
+    /// is written. A pipe that is still open gets one disarm and is closed (see
+    /// [`PipePort`]). Returns whether it was live. Only the player enables it again.
+    pub fn revoke(&self) -> bool {
+        self.live.swap(false, SeqCst)
+    }
+
+    /// The application enables only while control is disabled; see also [`Self::revoke`].
     pub fn set_live(&self, live: bool) {
         self.state.store(PipeState::Idle as u8, SeqCst);
         self.live.store(live, SeqCst);
@@ -78,8 +85,9 @@ impl OutputSwitch {
     }
 }
 
-/// Writes one message per call while live output is selected; otherwise discards. Closing the
-/// handle releases all axes in the plugin.
+/// Writes one message per call while live output is selected; otherwise no command is ever
+/// written: an open pipe gets one disarm and is closed. Closing the handle releases all axes
+/// in the plugin as well.
 #[derive(Debug)]
 pub struct PipePort {
     switch: Arc<OutputSwitch>,
@@ -114,8 +122,24 @@ impl OutputPort for PipePort {
 
     fn write(&mut self, message: &[u8; MESSAGE_LEN]) -> Delivery {
         if !self.switch.is_live() {
-            self.pipe = None;
-            return Delivery::NotTransmitted;
+            let Some(mut pipe) = self.pipe.take() else {
+                return Delivery::NotTransmitted;
+            };
+            // Whatever was to be written, only a disarm leaves: a command must not follow a
+            // revocation, and the disarm owed after one still reaches the plugin.
+            let disarm = encode(&WireMessage::Disarm);
+            let sent = matches!(pipe.write(&disarm), Ok(n) if n == disarm.len());
+            drop(pipe);
+            self.switch.report(PipeState::Idle, None);
+            if !sent {
+                return Delivery::NotTransmitted;
+            }
+            self.switch.written.fetch_add(1, SeqCst);
+            return if *message == disarm {
+                Delivery::Written
+            } else {
+                Delivery::NotTransmitted
+            };
         }
         if self.pipe.is_none() {
             match OpenOptions::new().write(true).open(self.path) {
@@ -186,8 +210,15 @@ mod tests {
             assert_eq!(&buffer[..n], expected);
         }
         assert_eq!((switch.written(), switch.pipe()), (2, PipeState::Connected));
-        switch.set_live(false);
+        assert!(switch.revoke());
+        assert!(!switch.revoke(), "already taken away");
+        // A command after the revocation is not written; the plugin gets a disarm instead.
         assert_eq!(port.write(&first), Delivery::NotTransmitted);
+        let n = server.read(&mut buffer).await.unwrap();
+        assert_eq!(&buffer[..n], encode(&WireMessage::Disarm));
         assert!(server.read(&mut buffer).await.map_or(true, |n| n == 0));
+        assert_eq!((switch.written(), switch.pipe()), (3, PipeState::Idle));
+        assert_eq!(port.write(&second), Delivery::NotTransmitted);
+        assert_eq!(switch.written(), 3);
     }
 }
