@@ -972,6 +972,13 @@ export const en = {
     'The truck is at the end of the route. Drive back to where it begins.',
   'autonomy.stopReason.notAtLapStart':
     'A closed lap starts at its start line. Stand within 8 m of it, facing along the lap.',
+  'autonomy.stopReason.justStopped':
+    'An emergency stop was a moment ago. Press Start driving again.',
+  'autonomy.stopReason.signalsMissing':
+    'The telemetry does not report brake, throttle, wheel angle or parking brake. Live driving needs all four.',
+  'autonomy.stopReason.takeoverNotReady':
+    'Not every steering input has been detected with the game in front: tap A and D there.',
+  'autonomy.stopReason.steeringHeld': 'A steering key or stick is still held. Let go of it.',
   'autonomy.stopReason.arrived': 'Destination reached.',
   'autonomy.stopReason.requested': 'Stop requested.',
   'autonomy.stopReason.emergency': 'Emergency stop.',
@@ -1056,6 +1063,7 @@ export const en = {
   'control.stage.notTransmitted': 'Not transmitted (Dry Run)',
   'control.decisions': 'Recent decisions',
   'control.decisions.none': 'No decisions yet.',
+  'autonomy.driveEnded': 'Driving ended: {reason}',
   'autonomy.startRefused': 'Start refused: {reason}',
   'control.reply.accepted': '{command}: accepted',
   'control.reply.rejected': '{command}: rejected – {reason}',

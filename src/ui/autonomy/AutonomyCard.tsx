@@ -50,6 +50,10 @@ export function AutonomyCard() {
   const t = status?.telemetry
   const engaged = controlState === 'armed' || controlState === 'active'
   const safety = control.status?.lastSafetyEvent
+  // The last drive's end says nothing once a newer request was refused.
+  const refused = !!control.lastReply && control.lastReply.outcome !== 'accepted'
+  // Ends the player asked for, or expects, are no alarm.
+  const expected = ['requested', 'emergency', 'arrived'].includes(t?.stop ?? '')
 
   const takeover = status?.takeover
   const takeoverReady = !!takeover?.ready
@@ -132,7 +136,18 @@ export function AutonomyCard() {
           {f.t('autonomy.pipe')}
         </p>
       ) : null}
-      {t?.stop ? <p className="nav-hint">{f.t(`autonomy.stopReason.${t.stop}`)}</p> : null}
+      {t?.stop && engaged ? (
+        <p className="nav-hint">{f.t(`autonomy.stopReason.${t.stop}`)}</p>
+      ) : null}
+      {t?.stop && !engaged && !refused ? (
+        <p
+          className={expected ? 'nav-hint' : 'vehicle-param-error'}
+          role={expected ? undefined : 'alert'}
+          data-testid="drive-ended"
+        >
+          {f.t('autonomy.driveEnded', { reason: f.t(`autonomy.stopReason.${t.stop}`) })}
+        </p>
+      ) : null}
       {control.lastReply && control.lastReply.outcome !== 'accepted' ? (
         <p className="nav-hint">{replyText(f.t, control.lastReply)}</p>
       ) : null}

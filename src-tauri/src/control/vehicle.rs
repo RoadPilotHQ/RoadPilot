@@ -93,6 +93,9 @@ pub struct VehicleState {
     pub throttle_effective: Option<f32>,
     /// Service brake the simulation applies, 0..1. `inputs.brakeEffective`.
     pub brake_effective: Option<f32>,
+    /// Service brake as operated, 0..1; unlike the effective one without what the game holds
+    /// by itself. `inputs.brakeInput`.
+    pub brake_input: Option<f32>,
     /// Yaw rate in turns per second (vehicle-space Y angular velocity).
     /// `motion.localAngularVelocityRps.y`.
     pub yaw_rate_rps: Option<f32>,
@@ -147,6 +150,7 @@ impl VehicleState {
             steering_effective: finite(inputs.steering_effective),
             throttle_effective: finite(inputs.throttle_effective),
             brake_effective: finite(inputs.brake_effective),
+            brake_input: finite(inputs.brake_input),
             yaw_rate_rps: finite(motion.local_angular_velocity_rps.map(|v| v.y)),
             gear: truck.gear,
             parking_brake: truck.parking_brake,

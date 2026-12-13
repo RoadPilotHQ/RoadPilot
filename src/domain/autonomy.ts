@@ -18,6 +18,10 @@ export type DrivingStateCode =
 export type StopCode =
   | 'atRouteEnd'
   | 'notAtLapStart'
+  | 'justStopped'
+  | 'signalsMissing'
+  | 'takeoverNotReady'
+  | 'steeringHeld'
   | 'arrived'
   | 'requested'
   | 'emergency'

@@ -42,9 +42,15 @@ const status: DrivingStatus = {
 async function open(
   takeover = status.takeover,
   refusal: { startRefusal?: DrivingStatus['startRefusal']; refuseActivation?: boolean } = {},
+  stop: DrivingStatus['telemetry']['stop'] = null,
 ) {
   const driving: DrivingBridge = {
-    status: vi.fn(async () => ({ ...status, takeover, startRefusal: refusal.startRefusal })),
+    status: vi.fn(async () => ({
+      ...status,
+      takeover,
+      startRefusal: refusal.startRefusal,
+      telemetry: { ...status.telemetry, stop },
+    })),
     configure: vi.fn(async () => {}),
     setRoute: vi.fn(async () => {}),
     setLive: vi.fn(async () => {}),
@@ -167,6 +173,19 @@ it('lists steering devices and lets the player choose what takes over', async ()
   expect(driving.monitorAxis).toHaveBeenCalledWith('xinput:0', 1, false)
   await click(card().getByRole('checkbox', { name: /Mouse/ }))
   expect(driving.monitorMouse).toHaveBeenCalledWith(true)
+})
+
+it('says prominently why a drive ended on its own', async () => {
+  const { card } = await open(status.takeover, {}, 'driverOverride')
+  expect(card().getByRole('alert').textContent).toBe(
+    'Driving ended: You braked or accelerated: control released.',
+  )
+})
+
+it('does not raise an alarm for an end the player asked for', async () => {
+  const { card } = await open(status.takeover, {}, 'requested')
+  expect(card().getByTestId('drive-ended').textContent).toBe('Driving ended: Stop requested.')
+  expect(card().queryByRole('alert')).toBeNull()
 })
 
 it('says why the controller refused to start', async () => {

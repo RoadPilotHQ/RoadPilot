@@ -47,7 +47,9 @@ The route planner leads from the truck to one destination, so it cannot plan a c
 
 **Open recording.** Anything else can be saved, and is shown as not closed. It can be started anywhere along it, and the truck stops about 3 m before the recorded end.
 
-**Refused starts.** No drive begins with less than 10 m of a route ahead, or away from a closed lap's start line. The panel says which. This applies to planned routes too.
+**Refused starts.** No drive begins with less than 10 m of a route ahead, or away from a closed lap's start line. The panel says which, and also why a start is held back (emergency stop a moment ago, missing signals, steering inputs not yet seen or still held). This applies to planned routes too. A drive that ends on its own leaves its reason on the panel.
+
+**Standing truck.** ATS holds a standing truck in neutral by itself: the effective brake reads up to 100 % although no brake is pressed (seen in recorded ATS telemetry). Below 0.3 m/s the effective brake therefore counts as yours only if the brake input does too. In motion, or without a brake input signal, the effective brake counts as before.
 
 The recorded line is followed as it is (the lane offset does not apply) and the truck slows for curves. A recording with a position jump, reversing or less than 200 m is not saved; a curve under 13 m radius is flagged, as the steering limit cannot follow it.
 

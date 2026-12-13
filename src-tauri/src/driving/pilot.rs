@@ -51,6 +51,8 @@ const BRAKING_PEDAL: f32 = 0.05;
 /// How fast the remembered own throttle falls after a release (per second), so that the game
 /// lagging behind that release is not taken for the player's foot.
 const THROTTLE_MEMORY_PER_S: f32 = 1.0;
+/// Slower than this (m/s) the truck stands.
+const STANDSTILL_MPS: f32 = 0.3;
 /// A truck under power that stays below this speed (m/s) for this long is given up.
 const NOT_MOVING_MPS: f32 = 0.5;
 const NOT_MOVING_S: f32 = 10.0;
@@ -139,6 +141,8 @@ pub struct Observation {
     /// What the simulation applies (the player's inputs and ours together).
     pub throttle_effective: Option<f32>,
     pub brake_effective: Option<f32>,
+    /// The brake as operated, without what the game holds by itself.
+    pub brake_input: Option<f32>,
     pub parking_brake: bool,
     /// Negative in reverse.
     pub gear: Option<i32>,
@@ -189,6 +193,14 @@ pub enum Stop {
     AtRouteEnd,
     /// Only refuses a start: a closed lap begins at its start line.
     NotAtLapStart,
+    /// Only refuses a start: an emergency stop was a moment ago.
+    JustStopped,
+    /// Only refuses a live start: a signal its checks compare with is missing.
+    SignalsMissing,
+    /// Only refuses a live start: not every steering input has been seen with the game in front.
+    TakeoverNotReady,
+    /// Only refuses a live start: a steering key or stick is still held.
+    SteeringHeld,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -559,10 +571,14 @@ impl Pilot {
         if o.parking_brake {
             self.request_stop(Stop::ParkingBrake);
         }
+        // A standing truck is held by the game itself: the simulation brakes although nobody
+        // does. The brake as operated tells that apart from the player's.
+        let held_by_game = o.speed_mps.abs() < STANDSTILL_MPS
+            && o.brake_input
+                .is_some_and(|i| i <= self.brake + BRAKING_PEDAL);
+        let brake_applied = o.brake_effective.filter(|_| !held_by_game);
         // Pedal the player adds on top of ours.
-        let braking = o
-            .brake_effective
-            .is_some_and(|b| b > self.brake + BRAKING_PEDAL);
+        let braking = brake_applied.is_some_and(|b| b > self.brake + BRAKING_PEDAL);
         self.recent_throttle = self
             .throttle
             .max(self.recent_throttle - THROTTLE_MEMORY_PER_S * DT);
@@ -572,7 +588,7 @@ impl Pilot {
             *seconds = if above { *seconds + DT } else { 0.0 };
             *seconds >= OVERRIDE_S
         };
-        let brakes = held(&mut self.override_s, o.brake_effective, self.brake);
+        let brakes = held(&mut self.override_s, brake_applied, self.brake);
         let accelerates = held(
             &mut self.throttle_override_s,
             o.throttle_effective,
@@ -1559,6 +1575,47 @@ mod tests {
         o.throttle_effective = Some(0.0);
         p.step(&o);
         assert_eq!(p.telemetry().stop, Some(Stop::Requested));
+    }
+
+    #[test]
+    fn the_games_own_brake_on_a_standing_truck_is_not_the_player() {
+        // As ATS reports a truck standing in neutral.
+        let standing = Observation {
+            gear: Some(0),
+            throttle_effective: Some(0.0),
+            brake_effective: Some(1.0),
+            brake_input: Some(0.0),
+            ..Observation::default()
+        };
+        let mut p = straight(15.0);
+        for _ in 0..100 {
+            p.step(&standing);
+        }
+        assert_eq!(p.telemetry().stop, None);
+        assert!(p.telemetry().throttle > 0.2, "it can drive off");
+
+        // The player's brake, a signal that is missing, and a moving truck count as before.
+        for o in [
+            Observation {
+                brake_input: Some(0.6),
+                brake_effective: Some(0.6),
+                ..standing
+            },
+            Observation {
+                brake_input: None,
+                ..standing
+            },
+            Observation {
+                speed_mps: 3.0,
+                ..standing
+            },
+        ] {
+            let mut p = straight(15.0);
+            for _ in 0..10 {
+                assert_eq!(p.step(&o).throttle, 0.0);
+            }
+            assert_eq!(p.telemetry().stop, Some(Stop::DriverOverride), "{o:?}");
+        }
     }
 
     #[test]

@@ -74,6 +74,7 @@ fn observation(state: &VehicleState) -> Observation {
         wheel_angle_deg: state.wheel_steering_rot.map(|r| r * 360.0),
         throttle_effective: state.throttle_effective,
         brake_effective: state.brake_effective,
+        brake_input: state.brake_input,
         parking_brake: state.parking_brake == Some(true),
         gear: state.gear,
         manual_steering: false,
@@ -234,21 +235,22 @@ impl RequestSource for Source {
     }
 
     fn may_activate(&mut self, state: &VehicleState) -> bool {
-        self.driving.pilot().refusal = None;
-        if self.driving.restart_held(Instant::now()) {
-            return false;
-        }
         let steering = &self.driving.steering;
-        if self.driving.output.is_live()
-            && (!reports_driver_signals(state)
-                || !steering.ready(Instant::now())
-                || steering.held())
-        {
-            return false;
-        }
+        let live = self.driving.output.is_live();
+        let held_back = if self.driving.restart_held(Instant::now()) {
+            Some(Stop::JustStopped)
+        } else if live && !reports_driver_signals(state) {
+            Some(Stop::SignalsMissing)
+        } else if live && !steering.ready(Instant::now()) {
+            Some(Stop::TakeoverNotReady)
+        } else if live && steering.held() {
+            Some(Stop::SteeringHeld)
+        } else {
+            None
+        };
         let accepted = {
             let mut pilot = self.driving.pilot();
-            pilot.refusal = pilot.engage_check(&observation(state)).err();
+            pilot.refusal = held_back.or_else(|| pilot.engage_check(&observation(state)).err());
             pilot.refusal.is_none()
         };
         if accepted {
@@ -456,6 +458,7 @@ mod tests {
         rig.driving.emergency_done(number, StopOutcome::Disarmed);
         assert!(rig.command(Command::Arm));
         assert!(!rig.command(Command::Activate), "held after the stop");
+        assert_eq!(rig.driving.pilot().refusal, Some(Stop::JustStopped));
         assert!(rig.driving.restart_held(Instant::now()));
         assert!(!rig.driving.restart_held(Instant::now() + RESTART_HOLD));
     }
@@ -561,6 +564,20 @@ mod tests {
     }
 
     #[test]
+    fn a_standing_truck_the_game_holds_is_not_taken_over() {
+        let mut rig = judged_as_live(|f| {
+            f.truck.as_mut().unwrap().speed_mps = Some(0.0);
+            let inputs = f.inputs.as_mut().unwrap();
+            inputs.brake_effective = Some(1.0);
+            inputs.brake_input = Some(0.0);
+        });
+        rig.run(1_000);
+        assert_eq!(rig.core.state(), State::Active);
+        assert_eq!(rig.driving.pilot().telemetry().stop, None);
+        assert!(throttle(&rig) > 0.05, "{}", throttle(&rig));
+    }
+
+    #[test]
     fn a_truck_that_never_moves_ends_in_disarmed() {
         let mut rig = judged_as_live(|f| f.truck.as_mut().unwrap().speed_mps = Some(0.0));
         rig.run(11_000);
@@ -603,7 +620,9 @@ mod tests {
             driving.output.set_live(true);
             prove(&driving.steering);
             assert!(!source.may_activate(&lacking));
+            assert_eq!(driving.pilot().refusal, Some(Stop::SignalsMissing));
             assert!(source.may_activate(&standing_state()));
+            assert_eq!(driving.pilot().refusal, None);
             // Lost during a live drive: everything is released.
             source.activated();
             source.next_request(&standing_state());
