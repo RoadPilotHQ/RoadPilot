@@ -1,6 +1,6 @@
 # Phase 8: Autonomous Driving Stabilization
 
-**Status: in progress (Phase 8B). Test protocol, offline analysis, drive records in the recorder, the [safety review and test guide](test-runs/phase-8b-wp2-safety-tests.md) and the [baseline sheet](test-runs/phase-8b-baseline.md) are done; the ATS tests are not run.** Starting point: one successful live lap at 10 km/h ([live-tests.md](live-tests.md)). Phase 7 is that first live drive; Phase 8 makes it repeatable and measurable.
+**Status: in progress (Phase 8B). Test protocol, offline analysis, drive records in the recorder, the [safety review and test guide](test-runs/phase-8b-wp2-safety-tests.md) and the [baseline sheet](test-runs/phase-8b-baseline.md) are done; the ATS tests are not run. The safety changes of Phase 8C ([validation](test-runs/phase-8c-safety-validation.md)) are implemented and tested automatically, not in ATS; its report has to be reviewed before any manual test.** Starting point: one successful live lap at 10 km/h ([live-tests.md](live-tests.md)). Phase 7 is that first live drive; Phase 8 makes it repeatable and measurable.
 
 ## Goal
 
@@ -13,6 +13,7 @@ Traffic lights, signs, other vehicles, obstacles, planned map routes, junctions,
 ## Rules
 
 - No safety check, limit or live-output rule is loosened.
+- Live output goes off after every drive; each lap needs it enabled again.
 - The controller is changed only for a concrete finding from a recording or a reported, reproducible behaviour. Then: a failing simulation test first, one change at a time, all tests, the same live test again.
 - Simulation results and ATS results are written down separately. Only ATS results go into [live-tests.md](live-tests.md).
 - Live tests: empty track, hands on the keyboard; after every build change, start with a short low-speed run.

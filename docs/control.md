@@ -4,7 +4,8 @@ This page describes the supervised control pipeline built in Phase 4.4 and its r
 
 ## Current status
 
-- **Nothing is sent unless live output is enabled.** Live output is off at every application start. When the user enables it on the Driving page, the output gate writes the commands to the input plugin's pipe (`roadpilot-input-v1`) through `control/gate/live.rs`, the only code that can. The application's controller cannot be activated without it.
+- **Nothing is sent unless live output is enabled.** Live output is off at every application start. When the user enables it on the Driving page, the output gate writes the commands to the input plugin's pipe (`roadpilot-input-v1`) through `control/gate/live.rs`, the only code that can. The application's controller cannot be activated without it. Every end of a drive, every safety event, telemetry lost for over 1 s and a silent window take it away again; only the user enables it ([table](test-runs/phase-8c-safety-validation.md#live-output)).
+- **The window must answer** (`driving/interface.rs`). A thread of its own asks every 250 ms; without an answer for 1 s live output is revoked, independently of the control loop, except during an emergency stop.
 - **Little has been verified in gameplay.** One autonomous test-track lap has been driven in ATS ([live-tests.md](live-tests.md)). The individual rules on this page are verified by automated tests with simulated frames.
 - **The input plugin has not been tested in-game.** Whether ATS or ETS2 accept its axes, the steering sign and range, and the interaction with manual controls are unverified.
 - **The application's envelope** is wider than the pipeline defaults listed under Safety rules: speed cap 14 m/s, steering 0.5 (rate 0.8/s), throttle 0.6.
@@ -80,6 +81,8 @@ Source: `src-tauri/src/control/` (core, no Tauri dependency) and `src-tauri/src/
 | Sender period                    | 40 ms; a gap over 100 ms is a safety event                                                                                                   |
 | Watchdog timeout                 | 100 ms without a supervisor update                                                                                                           |
 | Watchdog liveness                | 250 ms without a watchdog check                                                                                                              |
+| Window timeout                   | 1 s without an answer to a ping sent every 250 ms                                                                                            |
+| Telemetry lost while not driving | 1 s: live output off                                                                                                                         |
 
 Supervisor states: **Disabled** (initial), **Armed**, **Active** (the only state that produces commands), **Fault**.
 

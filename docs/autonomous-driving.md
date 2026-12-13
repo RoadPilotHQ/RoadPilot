@@ -24,6 +24,7 @@ telemetry --> control core (40 ms)  <-- route, settings (from the UI, on change)
                  |  supervisor          Disabled / Armed / Active / Fault
                  |  command limits      clamping, rate limit, brake over throttle
                  |  output gate         own thread; cuts on any fault or a silent loop
+window  --------> window watch           own thread; takes live output away when the window is silent
                  '--> pipe port --> roadpilot-input plugin --> game
 ```
 
@@ -43,7 +44,7 @@ The route planner leads from the truck to one destination, so it cannot plan a c
 
 **Saved laps.** Every saved recording is a new entry in the application's local storage; none replaces another. _Delete lap_ asks for confirmation. A lap saved by an earlier version is carried over, and its old storage entry stays untouched. A stored list that cannot be read is not written over. A recording not yet saved is lost when RoadPilot closes.
 
-**Closed lap.** The start line runs across the first recorded point. The first time the recording passes it again in the same direction (35°) and at most 4 m beside the start, after at least 200 m, ends the lap there; what was driven further is cut off, however far. A recording that does not reach the line must end within 20 m of the start, head the same way and lead onto it. The rest of the way is filled with a smooth curve; if the two ends are offset sideways, up to 20 m are cut back to make room for it, and if that is not enough the lap stays open. A track that passes its own start line this way in the middle of a lap is cut there: check the length before saving. A closed lap starts only within 8 m of its start line; just before the line, where the previous lap ended, is fine. It drives **one** lap and stops about 3 m before the line, then releases and disarms.
+**Closed lap.** The start line runs across the first recorded point. The first time the recording passes it again in the same direction (35°) and at most 4 m beside the start, after at least 200 m, ends the lap there; what was driven further is cut off, however far. A recording that does not reach the line must end within 20 m of the start, head the same way and lead onto it. The rest of the way is filled with a smooth curve; if the two ends are offset sideways, up to 20 m are cut back to make room for it, and if that is not enough the lap stays open. A track that passes its own start line this way in the middle of a lap is cut there: check the length before saving. A closed lap starts only within 8 m of its start line; just before the line, where the previous lap ended, is fine. It drives **one** lap and stops about 3 m before the line, then releases and disarms; live output goes off.
 
 **Open recording.** Anything else can be saved, and is shown as not closed. It can be started anywhere along it, and the truck stops about 3 m before the recorded end.
 
@@ -77,6 +78,7 @@ The acceleration limit is a control goal, not a guarantee: a downhill road or a 
 | Event                                                            | Reaction                                                           |
 | ---------------------------------------------------------------- | ------------------------------------------------------------------ |
 | Emergency stop button                                            | Full brake until standing, then release                            |
+| Window silent for 1 s (hung, crashed)                            | Release at once, **no braking**; not during an emergency stop      |
 | Stop button, destination, off route (> 12 m)                     | Controlled brake to a standstill, then release                     |
 | Your brake or accelerator, 0.25 above the controller's for 0.3 s | Release at once, also during a stop (not during an emergency stop) |
 | Any brake of yours, 0.05 above the controller's                  | Throttle 0 at once; rises again from 0                             |
@@ -90,11 +92,17 @@ The acceleration limit is a control goal, not a guarantee: a downhill road or a 
 | Speed above 50 km/h                                              | Fault: release at once                                             |
 | Control loop silent, output not writable                         | Gate cut: disarm; the plugin also times out (150 ms)               |
 
+_Standing_ means below 0.05 m/s for 0.3 s, or below 0.2 m/s for 2 s; with reverse gear in, below 0.2 m/s is enough.
+
 _Release controls now_ disarms immediately from any state. **In a fault the truck is not braked**: without trustworthy telemetry RoadPilot lets go, and you must drive.
 
 Limits for autonomous driving: steering ±0.5 (rate 0.8/s), throttle 0.6 (the controller itself stops at the selected throttle limit), brake 1.0, speed cap 14 m/s, selectable top speed 5–40 km/h. These are wider than the pipeline's earlier test defaults (0.15, 0.10, 5 m/s).
 
 **No drive without live output.** Live output is off at every start of the application. Until you enable it, _Start driving_ is unavailable and the backend refuses every activation, also from the Control section.
+
+**Every drive needs it enabled again.** Live output goes off when a drive ends, however it ends, at every fault and safety event, at an emergency stop, when telemetry is lost for more than 1 s and when the window stops answering. It stays on through a refused start. The full table is in the [Phase 8C validation](test-runs/phase-8c-safety-validation.md#live-output).
+
+**The window must answer.** The backend asks it every 250 ms; details and limits are in the [Phase 8C validation](test-runs/phase-8c-safety-validation.md#window-heartbeat-wp2). Not yet run in the built application.
 
 ## Taking over
 
@@ -102,11 +110,11 @@ Limits for autonomous driving: steering ±0.5 (rate 0.8/s), throttle 0.6 (the co
 - **Steer** (keyboard, wheel, gamepad or, if selected, mouse) to take over: see below.
 - **Emergency stop by keyboard:** the global shortcut, `Ctrl+Shift+F12` by default, also while the game is in front (see below).
 - _Emergency stop_ is also a button in the top bar of every page and on the Driving page; _Release controls now_ is a button on the Driving page only. Keep the window reachable (second monitor) and check that the game does not pause when you click it, because a pause releases control without braking.
-- After any release the truck is **not held**: an automatic gearbox may creep. Apply the parking brake.
+- After any release the truck is **not held**: an automatic gearbox may creep. Brake or apply the parking brake. RoadPilot cannot hold a truck safely ([why](test-runs/phase-8c-safety-validation.md#releasing-the-axes-and-holding-the-truck-wp3)).
 
 ## Global emergency stop shortcut
 
-It does exactly what the _Emergency stop_ buttons do: all three call one backend function. It does not select or deselect live output.
+It does exactly what the _Emergency stop_ buttons do: all three call one backend function. It takes live output away: at once when nothing brakes, otherwise at the standstill. It never enables it.
 
 | State when triggered | What happens                                                                                                                                                         |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -185,7 +193,7 @@ The reaction takes about one control tick (up to roughly 0.1 s); not measured in
 4. Engine on, automatic gearbox in Drive, parking brake off.
 5. Empty, flat, straight road; no trailer for the first attempt; you watch the road, ready on the keyboard.
 
-Live output is off at every start of the application and can only be enabled or disabled while control is disabled. Driving starts only with _Start driving_.
+Live output is off at every start of the application and after every drive, and can only be enabled while control is disabled. Driving starts only with _Start driving_.
 
 ## Setup
 

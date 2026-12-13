@@ -57,6 +57,10 @@ These are the user's observations. No route deviation, speed, steering or stoppi
 - Takeover by brake, accelerator or steering, the emergency stop button and the global shortcut during a live drive: not reported as tested.
 - Planned map routes, junctions, traffic, other trucks, trailers, ETS2.
 
+## Not yet tested in the game: Phase 8C
+
+The safety changes of Phase 8C (live output switched off after every drive, window heartbeat, release after a confirmed standstill) came after this lap. **None of them has been run in ATS**; they are covered by automated tests only ([validation](test-runs/phase-8c-safety-validation.md), open tests M1 to M6). The lap above was driven with the earlier behaviour.
+
 ## Earlier on 2026-12-13
 
 A live start was released after a fraction of a second with "You braked or accelerated", although nothing was pressed. ATS holds a standing truck in neutral by itself and reports that as effective brake. Fixed in `3813c1b`; see [autonomous-driving.md](autonomous-driving.md#test-track-lap).
