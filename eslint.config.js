@@ -60,7 +60,7 @@ export default tseslint.config(
     rules: reactHooks.configs.recommended.rules,
   },
   {
-    files: ['**/*.js', 'vite.config.ts'],
+    files: ['**/*.js', 'tools/drive-analysis/**/*.mjs', 'vite.config.ts'],
     languageOptions: { globals: globals.node },
   },
   ...boundaryConfigs,

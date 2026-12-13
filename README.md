@@ -88,7 +88,7 @@ Automated tests cover the protocol, conversions, connection states and the dashb
 | 4.4 | Control foundation in dry run: vehicle state and freshness, safety supervisor, bounded commands and protocol encoder, dry-run sender, app integration and Control section ([docs/control.md](docs/control.md)) | Completed (dry run only; see verification status and outstanding risks) |
 | 4.5 | Not started | Planned |
 | 7 | First live autonomous drive: one closed test-track lap in ATS ([docs/live-tests.md](docs/live-tests.md)) | Completed (one lap, verified by user, not measured) |
-| 8 | Autonomous driving stabilization ([plan](docs/phase-8-plan.md)) | Planned |
+| 8 | Autonomous driving stabilization ([plan](docs/phase-8-plan.md)) | In progress: protocol and offline analysis |
 | R1, R2 | Offline road and lane localization of recorded ATS drives, separate from control ([docs/localization.md](docs/localization.md)) | Implemented offline; independent lane validation pending ([docs/lane-evaluation.md](docs/lane-evaluation.md)) |
 
 Verification levels:

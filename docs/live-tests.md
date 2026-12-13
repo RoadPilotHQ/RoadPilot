@@ -46,6 +46,8 @@ An entry here states who verified it and what was measured. A value that was not
 | The truck came to a complete stop                         | Yes       |
 | The controller then returned by itself to Ready, Disabled | Yes       |
 
+The run sheet is [test-runs/2026-12-13-lap-1.md](test-runs/2026-12-13-lap-1.md).
+
 These are the user's observations. No route deviation, speed, steering or stopping distance was measured.
 
 ### What this test does not show

@@ -1,6 +1,6 @@
 # Phase 8: Autonomous Driving Stabilization
 
-**Status: planned, not started.** Starting point: one successful live lap at 10 km/h ([live-tests.md](live-tests.md)). Phase 7 is that first live drive; Phase 8 makes it repeatable and measurable.
+**Status: in progress (Phase 8B). WP0 and WP1 are done ([drive-analysis.md](drive-analysis.md)); no live test has been run since the first lap.** Starting point: one successful live lap at 10 km/h ([live-tests.md](live-tests.md)). Phase 7 is that first live drive; Phase 8 makes it repeatable and measurable.
 
 ## Goal
 
