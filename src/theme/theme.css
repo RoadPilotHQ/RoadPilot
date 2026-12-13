@@ -440,16 +440,24 @@ button:focus-visible {
   }
 }
 
-@media (max-width: 720px) {
+/* Wide enough for one row only above this: the navigation then gets a row of its own. */
+@media (max-width: 1100px) {
   .topbar {
     flex-wrap: wrap;
     gap: 8px 16px;
+    padding-top: 8px;
   }
   .nav {
     order: 3;
     flex-basis: 100%;
     overflow-x: auto;
   }
+  .connection {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 720px) {
   .grid {
     grid-template-columns: 1fr;
     grid-template-areas: none;
@@ -1996,4 +2004,90 @@ button:focus-visible {
 .shortcut-notice {
   margin: 0 0 var(--gap);
   font-weight: 700;
+}
+
+/* The top bar stays in view while a page scrolls, and with it the emergency stop. */
+.appbar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: var(--bg-secondary);
+}
+
+.emergency-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 11px auto;
+  padding: 9px 18px;
+  border: 2px solid #7f1414;
+  border-radius: var(--radius-sm);
+  background: #c62828;
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Set apart from the connection state beside it. */
+.topbar .connection + .emergency-stop {
+  margin-left: 0;
+}
+
+.emergency-stop:hover:not(:disabled) {
+  background: #a91f1f;
+}
+
+.emergency-stop:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 2px;
+}
+
+.emergency-stop:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.emergency-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 8px 20px;
+  background: #c62828;
+  color: #fff;
+  font-weight: 600;
+}
+
+.emergency-notice p {
+  margin: 0;
+}
+
+/* Narrow windows: the emergency stop shares the first row with the brand. */
+@media (max-width: 480px) {
+  .topbar {
+    gap: 6px 8px;
+    padding: 8px 12px 0;
+  }
+  .brand {
+    padding-bottom: 0;
+  }
+  .emergency-stop {
+    order: 1;
+    margin-bottom: 0;
+    padding: 8px 10px;
+    letter-spacing: 0;
+  }
+  .topbar .connection + .emergency-stop {
+    margin-left: auto;
+  }
+  .connection {
+    order: 2;
+    margin-bottom: 0;
+  }
+  .nav {
+    order: 3;
+  }
 }

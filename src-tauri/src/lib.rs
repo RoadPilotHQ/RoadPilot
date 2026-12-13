@@ -375,6 +375,28 @@ mod tests {
     }
 
     #[test]
+    fn an_emergency_stop_disarms_and_nothing_resumes_by_itself() {
+        let (app, webview) = app();
+        app.manage(Driving::default());
+        for count in 1..=2 {
+            invoke(&webview, "driving_stop", json!({ "emergency": true })).unwrap();
+            let status = invoke(&webview, "driving_status", json!({})).unwrap();
+            assert_eq!(status["emergency"]["count"], count);
+            assert_eq!(status["emergency"]["outcome"], "disarmed");
+            assert_eq!(status["live"], false, "live output is not touched");
+        }
+        let activate = invoke(&webview, "control_activate", json!({})).unwrap();
+        assert_eq!(activate["rejection"]["code"], "notArmed");
+        let status = invoke(&webview, "control_status", json!({})).unwrap();
+        assert_eq!(status["state"], "disabled");
+        // A controlled stop is not reported as an emergency stop.
+        invoke(&webview, "driving_stop", json!({ "emergency": false })).unwrap();
+        let status = invoke(&webview, "driving_status", json!({})).unwrap();
+        assert_eq!(status["emergency"]["count"], 2);
+        shutdown(&app);
+    }
+
+    #[test]
     fn the_report_command_is_registered_and_refuses_a_path() {
         let (app, webview) = app();
         let refused = invoke(

@@ -675,9 +675,20 @@ export const en = {
   'shortcut.note':
     'Does the same as the Emergency stop button. Windows gives the combination to RoadPilot only, so the game and other applications no longer receive it.',
   'shortcut.notice.off':
-    'The global emergency-stop shortcut is not active. Use the Emergency stop button on the Driving page, or choose another shortcut in Settings.',
+    'The global emergency-stop shortcut is not active. Use the Emergency stop button at the top of the window, or choose another shortcut in Settings.',
   'shortcut.notice.fallback':
     'Your emergency-stop shortcut {chosen} could not be registered. {active} is active instead.',
+  'emergency.triggered': 'Emergency stop triggered.',
+  'emergency.braking':
+    'Full brake until the truck stands, then control is released. Nothing resumes by itself.',
+  'emergency.brakingDryRun':
+    'Dry run: nothing is sent to the game, so brake the truck yourself. Nothing resumes by itself.',
+  'emergency.disarmed':
+    'Control is disarmed and RoadPilot does not brake: it was not driving. Nothing resumes by itself.',
+  'emergency.unconfirmed':
+    'Control has not confirmed the stop. Brake yourself and check the Control state.',
+  'emergency.failed': 'The emergency stop could not be sent. Brake and steer yourself now.',
+  'emergency.dismiss': 'Dismiss',
   'autonomy.shortcut.on': 'Global emergency stop: {shortcut}',
   'autonomy.shortcut.off': 'Global emergency stop shortcut not active — use the button.',
   'settings.safety.title': 'Safety',

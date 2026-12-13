@@ -7,6 +7,7 @@ import { useEmergencyShortcut } from '@/state/EmergencyShortcutProvider'
 import { useNavigation } from '@/state/NavigationProvider'
 import { Card } from '../components/controls'
 import { useVehicleFormat } from '../vehicle/format'
+import { EmergencyStopButton } from '../emergency/EmergencyStopButton'
 import { replyText } from '../dashboard/controlText'
 
 /** Which of the states the user must be able to tell apart this one belongs to. */
@@ -77,14 +78,7 @@ export function AutonomyCard() {
       <p className="note">{f.t('autonomy.unverified')}</p>
 
       <div className="vehicle-actions">
-        <button
-          type="button"
-          className="control-button autonomy-emergency"
-          disabled={!available}
-          onClick={() => stop(true)}
-        >
-          {f.t('autonomy.emergency')}
-        </button>
+        <EmergencyStopButton className="control-button autonomy-emergency" />
         <button
           type="button"
           className="control-button"

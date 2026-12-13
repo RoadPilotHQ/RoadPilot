@@ -83,12 +83,21 @@ The takeover, standstill and signal checks compare the truck with what was sent,
 - **Brake with the keyboard.** RoadPilot's bound axes replace your wheel's and pedals' axes, so assume a physical wheel or pedal does nothing while they are bound, also after RoadPilot has released. The keyboard is expected to work in addition to the bound axes; verify that first (checklist below).
 - **Steer** (keyboard, wheel, gamepad or, if selected, mouse) to take over: see below.
 - **Emergency stop by keyboard:** the global shortcut, `Ctrl+Shift+F12` by default, also while the game is in front (see below).
-- _Emergency stop_ and _Release controls now_ are also buttons in the RoadPilot window; _Release controls now_ has no shortcut. Keep the window reachable (second monitor) and check that the game does not pause when you click it, because a pause releases control without braking.
+- _Emergency stop_ is also a button in the top bar of every page and on the Driving page; _Release controls now_ is a button on the Driving page only. Keep the window reachable (second monitor) and check that the game does not pause when you click it, because a pause releases control without braking.
 - After any release the truck is **not held**: an automatic gearbox may creep. Apply the parking brake.
 
 ## Global emergency stop shortcut
 
-It does exactly what the _Emergency stop_ button does: full brake until standing, then release; when the controller is not driving, it disarms. It does not select live output.
+It does exactly what the _Emergency stop_ buttons do: all three call one backend function. It does not select or deselect live output.
+
+| State when triggered | What happens                                                                                                                                                         |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Driving, live        | Throttle 0 and full brake at once. The controller keeps steering along the route until the truck stands (steer yourself to take the wheel), then releases everything |
+| Driving, dry run     | The same is calculated but nothing is sent: brake the truck yourself. The dry run ends when the truck stands                                                         |
+| Armed or disabled    | Disarmed at once, no braking                                                                                                                                         |
+| Fault                | Stays in fault; control was already released                                                                                                                         |
+
+The top bar then confirms what happened until you dismiss it. For one second after an emergency stop no drive can be started, so that a _Start_ already under way cannot resume it. Triggering again is harmless.
 
 Change it under **Settings → Controls → Global Emergency Stop**: _Change shortcut_, then press the combination (Esc cancels). The change applies at once and is saved only if Windows accepts it. The new combination is registered before the old one is released, so a refused change keeps the working one.
 

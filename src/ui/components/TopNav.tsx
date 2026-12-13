@@ -1,5 +1,5 @@
 import { Info, LayoutDashboard, ScrollText, Settings, Truck, Waypoints } from 'lucide-react'
-import type { ComponentType } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import type { ConnectionState, GameId } from '@/domain/types'
 import { useI18n, type TranslationKey } from '@/i18n'
 import { Logo } from './Logo'
@@ -50,7 +50,10 @@ export function TopNav({
   connection,
   game = null,
   paused = false,
+  action,
 }: {
+  /** Shown after the connection state on every page, outside the navigation. */
+  action?: ReactNode
   page: PageId
   onNavigate: (page: PageId) => void
   connection: ConnectionState
@@ -81,6 +84,7 @@ export function TopNav({
         })}
       </nav>
       <ConnectionBadge state={connection} game={game} paused={paused} />
+      {action}
     </header>
   )
 }

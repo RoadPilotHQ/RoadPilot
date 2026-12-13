@@ -52,6 +52,13 @@ export interface SteeringDevice {
   axes: { id: number; label: AxisLabel; monitored: boolean; seen: boolean }[]
 }
 
+/** What the last emergency stop did, whichever button or shortcut triggered it. */
+export interface EmergencyRecord {
+  count: number
+  outcome: 'braking' | 'disarmed' | 'unconfirmed'
+  live: boolean
+}
+
 export interface DrivingStatus {
   state: DrivingStateCode
   live: boolean
@@ -84,4 +91,5 @@ export interface DrivingStatus {
     alongM: number
     lengthM: number
   }
+  emergency: EmergencyRecord | null
 }

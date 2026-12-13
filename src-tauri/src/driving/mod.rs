@@ -16,7 +16,7 @@ use crate::control::vehicle::VehicleState;
 use pilot::{Observation, Phase, Pilot, Stop, Telemetry};
 use serde::Serialize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use takeover::SteeringMonitor;
 
 /// Target speeds that can be selected (km/h). The upper end stays below the control speed cap
@@ -89,17 +89,84 @@ fn reports_driver_signals(state: &VehicleState) -> bool {
         && state.parking_brake.is_some()
 }
 
+/// How long after an emergency stop no drive can be started, so that a Start already under way
+/// cannot resume what was just stopped.
+pub const RESTART_HOLD: Duration = Duration::from_secs(1);
+
+/// What an emergency stop did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StopOutcome {
+    /// The controller was driving: it brakes to a standstill, then releases.
+    Braking,
+    /// It was not driving and is disarmed; nothing brakes.
+    Disarmed,
+    /// The control loop has not confirmed the disarm.
+    Unconfirmed,
+}
+
+/// The last emergency stop, so that the UI can confirm each one, whatever triggered it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmergencyRecord {
+    pub count: u64,
+    pub outcome: StopOutcome,
+    /// Whether output was live; in a dry run nothing reaches the game.
+    pub live: bool,
+}
+
 /// Shared by the application commands and the control loop.
 #[derive(Clone, Default)]
 pub struct Driving {
     pilot: Arc<Mutex<Pilot>>,
     pub output: Arc<OutputSwitch>,
     pub steering: Arc<SteeringMonitor>,
+    emergency: Arc<Mutex<Option<(Instant, EmergencyRecord)>>>,
 }
 
 impl Driving {
     pub fn pilot(&self) -> MutexGuard<'_, Pilot> {
         self.pilot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn emergency(&self) -> MutexGuard<'_, Option<(Instant, EmergencyRecord)>> {
+        self.emergency
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes an emergency stop before it is carried out, so that the restart hold applies at
+    /// once. Returns its number.
+    pub fn emergency_pressed(&self) -> u64 {
+        let mut last = self.emergency();
+        let count = last.map_or(0, |(_, record)| record.count) + 1;
+        *last = Some((
+            Instant::now(),
+            EmergencyRecord {
+                count,
+                outcome: StopOutcome::Unconfirmed,
+                live: self.output.is_live(),
+            },
+        ));
+        count
+    }
+
+    /// Records what stop number `count` did, unless a later one has been triggered since.
+    pub fn emergency_done(&self, count: u64, outcome: StopOutcome) {
+        if let Some((_, record)) = self.emergency().as_mut()
+            && record.count == count
+        {
+            record.outcome = outcome;
+        }
+    }
+
+    pub fn last_emergency(&self) -> Option<EmergencyRecord> {
+        self.emergency().map(|(_, record)| record)
+    }
+
+    fn restart_held(&self, now: Instant) -> bool {
+        self.emergency()
+            .is_some_and(|(at, _)| now.saturating_duration_since(at) < RESTART_HOLD)
     }
 
     /// The controller as the control loop uses it.
@@ -167,6 +234,9 @@ impl RequestSource for Source {
     }
 
     fn may_activate(&mut self, state: &VehicleState) -> bool {
+        if self.driving.restart_held(Instant::now()) {
+            return false;
+        }
         let steering = &self.driving.steering;
         if self.driving.output.is_live()
             && (!reports_driver_signals(state)
@@ -375,6 +445,43 @@ mod tests {
         assert!(rig.command(Command::Arm));
         assert!(rig.command(Command::Activate));
         rig
+    }
+
+    #[test]
+    fn no_drive_starts_right_after_an_emergency_stop() {
+        let mut rig = Rig::new();
+        rig.run(200);
+        let number = rig.driving.emergency_pressed();
+        rig.driving.emergency_done(number, StopOutcome::Disarmed);
+        assert!(rig.command(Command::Arm));
+        assert!(!rig.command(Command::Activate), "held after the stop");
+        assert!(rig.driving.restart_held(Instant::now()));
+        assert!(!rig.driving.restart_held(Instant::now() + RESTART_HOLD));
+    }
+
+    #[test]
+    fn repeated_emergency_stops_keep_braking_and_are_each_counted() {
+        let mut rig = engaged();
+        rig.run(1_000);
+        for number in 1..=3 {
+            assert_eq!(rig.driving.emergency_pressed(), number);
+            assert!(request_stop(
+                &rig.driving,
+                &rig.core.status(rig.now()),
+                true
+            ));
+            rig.driving.emergency_done(number, StopOutcome::Braking);
+            rig.run(120);
+            let t = rig.driving.pilot().telemetry();
+            assert_eq!((t.throttle, t.brake), (0.0, 1.0));
+        }
+        // A late answer of an earlier stop does not replace the newest.
+        rig.driving.emergency_done(1, StopOutcome::Unconfirmed);
+        let last = rig.driving.last_emergency().unwrap();
+        assert_eq!(
+            (last.count, last.outcome, last.live),
+            (3, StopOutcome::Braking, false)
+        );
     }
 
     #[test]

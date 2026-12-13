@@ -15,6 +15,8 @@ interface DrivingValue {
   configure(settings: DrivingSettings): void
   setLive(live: boolean): void
   stop(emergency: boolean): void
+  /** The last emergency stop request did not reach the backend. */
+  stopFailed: boolean
   monitorAxis(device: string, axis: number, monitored: boolean): void
   monitorMouse(monitored: boolean): void
 }
@@ -32,6 +34,7 @@ export function DrivingProvider({
   const route = useNavigation().route
   const [status, setStatus] = useState<DrivingStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [stopFailed, setStopFailed] = useState(false)
 
   // The backend gets each route once, when it changes.
   useEffect(() => {
@@ -72,11 +75,21 @@ export function DrivingProvider({
       error,
       configure: (settings) => run(bridge?.configure(settings)),
       setLive: (live) => run(bridge?.setLive(live)),
-      stop: (emergency) => run(bridge?.stop(emergency)),
+      stop: (emergency) => {
+        const request = bridge?.stop(emergency)
+        run(request)
+        if (emergency) {
+          request?.then(
+            () => setStopFailed(false),
+            () => setStopFailed(true),
+          )
+        }
+      },
+      stopFailed,
       monitorAxis: (device, axis, monitored) => run(bridge?.monitorAxis(device, axis, monitored)),
       monitorMouse: (monitored) => run(bridge?.monitorMouse(monitored)),
     }
-  }, [bridge, status, error])
+  }, [bridge, status, error, stopFailed])
 
   return <DrivingContext.Provider value={value}>{children}</DrivingContext.Provider>
 }

@@ -36,6 +36,7 @@ const status: DrivingStatus = {
     alongM: 0,
     lengthM: 0,
   },
+  emergency: null,
 }
 
 async function open(takeover = status.takeover) {

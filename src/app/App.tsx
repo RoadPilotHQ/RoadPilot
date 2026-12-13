@@ -7,6 +7,8 @@ import { DrivingProvider } from '@/state/DrivingProvider'
 import type { ShortcutBridge } from '@/backend/shortcutSource'
 import { EmergencyShortcutProvider } from '@/state/EmergencyShortcutProvider'
 import { EmergencyShortcutNotice } from '@/ui/emergency/EmergencyShortcutNotice'
+import { EmergencyStopButton } from '@/ui/emergency/EmergencyStopButton'
+import { EmergencyStopNotice } from '@/ui/emergency/EmergencyStopNotice'
 import { MapProvider } from '@/state/MapProvider'
 import { NavigationProvider } from '@/state/NavigationProvider'
 import { ValidationProvider } from '@/state/ValidationProvider'
@@ -28,13 +30,17 @@ function Shell() {
   const { connection, game, paused } = useDashboard().snapshot
   return (
     <div className="window">
-      <TopNav
-        page={page}
-        onNavigate={setPage}
-        connection={connection}
-        game={game}
-        paused={paused}
-      />
+      <div className="appbar">
+        <TopNav
+          page={page}
+          onNavigate={setPage}
+          connection={connection}
+          game={game}
+          paused={paused}
+          action={<EmergencyStopButton className="emergency-stop" />}
+        />
+        <EmergencyStopNotice />
+      </div>
       <main className="content">
         <EmergencyShortcutNotice />
         {page === 'dashboard' ? <DashboardPage /> : null}

@@ -148,7 +148,7 @@ describe('global emergency stop shortcut', () => {
     })
     expect(screen.getByRole('alert').textContent).toContain('shortcut is not active')
     expect(screen.getByTestId('emergency-shortcut-state').textContent).toContain('not active')
-    fireEvent.click(screen.getByRole('button', { name: 'Emergency stop' }))
+    fireEvent.click(region('Autonomous driving').getByRole('button', { name: 'Emergency stop' }))
     expect(stop).toHaveBeenCalledWith(true)
   })
 })

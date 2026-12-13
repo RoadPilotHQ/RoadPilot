@@ -5,12 +5,12 @@
 use crate::control::gate::live::PipeState;
 use crate::control::status::StateCode;
 use crate::control::supervisor::Command;
-use crate::control_app::ControlSlot;
+use crate::control_app::{ControlSlot, OutcomeCode};
 use crate::driving::devices::DeviceStatus;
 use crate::driving::pilot::{Path, Settings, Telemetry};
 use crate::driving::{
-    Driving, DrivingState, MAX_LANE_OFFSET_M, MAX_TARGET_KMH, MIN_TARGET_KMH, driving_state,
-    request_stop,
+    Driving, DrivingState, EmergencyRecord, MAX_LANE_OFFSET_M, MAX_TARGET_KMH, MIN_TARGET_KMH,
+    StopOutcome, driving_state, request_stop,
 };
 use serde::Serialize;
 use std::time::Instant;
@@ -46,6 +46,7 @@ pub struct DrivingStatus {
     max_throttle: f32,
     takeover: TakeoverStatus,
     telemetry: Telemetry,
+    emergency: Option<EmergencyRecord>,
 }
 
 fn status_of(driving: &Driving, slot: &ControlSlot) -> DrivingStatus {
@@ -83,6 +84,7 @@ fn status_of(driving: &Driving, slot: &ControlSlot) -> DrivingStatus {
             }
         },
         telemetry,
+        emergency: driving.last_emergency(),
     }
 }
 
@@ -191,8 +193,16 @@ pub fn driving_monitor_mouse(
 /// A controlled or emergency stop. When the controller is not driving, this disarms. The stop
 /// buttons and the global emergency shortcut both end up here.
 pub async fn stop_driving(driving: &Driving, slot: &ControlSlot, emergency: bool) {
-    if !request_stop(driving, &slot.status(), emergency) {
-        slot.command(Command::Disarm).await;
+    let number = emergency.then(|| driving.emergency_pressed());
+    let outcome = if request_stop(driving, &slot.status(), emergency) {
+        StopOutcome::Braking
+    } else if slot.command(Command::Disarm).await.outcome == OutcomeCode::Accepted {
+        StopOutcome::Disarmed
+    } else {
+        StopOutcome::Unconfirmed
+    };
+    if let Some(number) = number {
+        driving.emergency_done(number, outcome);
     }
 }
 
