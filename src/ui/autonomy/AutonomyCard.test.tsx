@@ -198,6 +198,7 @@ it('says prominently why a drive ended on its own', async () => {
 it('does not raise an alarm for an end the player asked for', async () => {
   const { card } = await open(status.takeover, {}, 'requested')
   expect(card().getByTestId('drive-ended').textContent).toBe('Driving ended: Stop requested.')
+  expect(card().getByTestId('not-held').textContent).toContain('does not hold the truck')
   expect(card().queryByRole('alert')).toBeNull()
 })
 

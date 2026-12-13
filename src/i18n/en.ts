@@ -748,6 +748,8 @@ export const en = {
   'autonomy.emergency': 'Emergency stop',
   'autonomy.start': 'Start driving',
   'autonomy.stop': 'Stop the truck',
+  'autonomy.notHeld':
+    'RoadPilot does not hold the truck after a drive. Brake it yourself or set the parking brake.',
   'autonomy.release': 'Release controls now',
   'autonomy.desktopOnly': 'Driving needs the desktop application.',
   'autonomy.noRoute': 'Plan a route or choose a recorded test lap first.',

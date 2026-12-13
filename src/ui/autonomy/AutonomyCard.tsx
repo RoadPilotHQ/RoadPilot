@@ -152,6 +152,11 @@ export function AutonomyCard() {
           {f.t('autonomy.driveEnded', { reason: f.t(`autonomy.stopReason.${t.stop}`) })}
         </p>
       ) : null}
+      {t?.stop && !engaged && !refused ? (
+        <p className="nav-hint" data-testid="not-held">
+          {f.t('autonomy.notHeld')}
+        </p>
+      ) : null}
       {control.lastReply && control.lastReply.outcome !== 'accepted' ? (
         <p className="nav-hint">{replyText(f.t, control.lastReply)}</p>
       ) : null}

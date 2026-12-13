@@ -56,6 +56,13 @@ const STANDSTILL_MPS: f32 = 0.3;
 /// A truck under power that stays below this speed (m/s) for this long is given up.
 const NOT_MOVING_MPS: f32 = 0.5;
 const NOT_MOVING_S: f32 = 10.0;
+/// A stop releases the axes once the truck has stood (below `STOOD_MPS`) for `STOOD_S`. One
+/// that only creeps (below `CREEP_MPS`, for example on a slope) is released after `CREEP_S`,
+/// so that the brake is never held without end.
+const STOOD_MPS: f32 = 0.05;
+const STOOD_S: f32 = 0.3;
+const CREEP_MPS: f32 = 0.2;
+const CREEP_S: f32 = 2.0;
 /// Selectable maximum acceleration while driving under power (m/s²).
 pub const MIN_MAX_ACCEL: f32 = 0.2;
 pub const MAX_MAX_ACCEL: f32 = 1.5;
@@ -445,6 +452,10 @@ pub struct Pilot {
     /// The controller's own throttle of the last moments.
     recent_throttle: f32,
     not_moving_s: f32,
+    /// Seconds a stop has seen the truck standing, and at most creeping.
+    stood_s: f32,
+    crept_s: f32,
+    reverse_gear: bool,
     telemetry: Telemetry,
 }
 
@@ -531,6 +542,9 @@ impl Pilot {
         self.throttle_override_s = 0.0;
         self.recent_throttle = 0.0;
         self.not_moving_s = 0.0;
+        self.stood_s = 0.0;
+        self.crept_s = 0.0;
+        self.reverse_gear = false;
         self.telemetry = Telemetry::default();
     }
 
@@ -555,7 +569,13 @@ impl Pilot {
                 | Stop::InterfaceSilent
                 | Stop::LiveOutputOff,
             ) => true,
-            Some(_) => self.telemetry.speed_mps.abs() < 0.2,
+            // With reverse gear in, the brake pedal of an automatic may act as throttle:
+            // nothing is held then.
+            Some(_) => {
+                self.stood_s >= STOOD_S
+                    || self.crept_s >= CREEP_S
+                    || (self.crept_s > 0.0 && self.reverse_gear)
+            }
             None => false,
         }
     }
@@ -692,6 +712,16 @@ impl Pilot {
         if phase == Phase::Cruising && speed < target - 1.0 {
             phase = Phase::Accelerating;
         }
+        let slower = |seconds: f32, limit: f32| {
+            let below = self.stop.is_some() && o.speed_mps.abs() < limit;
+            if below { seconds + DT } else { 0.0 }
+        };
+        (self.stood_s, self.crept_s) = (
+            slower(self.stood_s, STOOD_MPS),
+            slower(self.crept_s, CREEP_MPS),
+        );
+        self.reverse_gear = o.gear.is_some_and(|g| g < 0);
+
         if let Some(reason) = self.stop {
             target = 0.0;
             phase = if reason == Stop::Emergency {
@@ -1534,12 +1564,12 @@ mod tests {
         }
         assert_eq!(p.telemetry().stop, None);
         let mut r = p.step(&o);
-        for _ in 0..10 {
+        for _ in 0..20 {
             r = p.step(&o);
         }
         assert_eq!(p.telemetry().stop, Some(Stop::NotMoving));
         assert_eq!(r.throttle, 0.0);
-        assert!(p.wants_disarm());
+        assert!(p.wants_disarm(), "stood long enough");
     }
 
     #[test]
@@ -1554,6 +1584,9 @@ mod tests {
         let r = p.step(&o);
         assert_eq!(r.throttle, 0.0);
         assert_eq!(p.telemetry().stop, Some(Stop::ParkingBrake));
+        for _ in 0..8 {
+            p.step(&o);
+        }
         assert!(p.wants_disarm());
     }
 
@@ -1825,6 +1858,40 @@ mod tests {
             );
             truck.o.speed_mps = 0.0;
         }
+    }
+
+    #[test]
+    fn a_stop_holds_the_brake_until_the_truck_has_stood() {
+        let slow = |gear: i32| {
+            let mut pilot = on_lap();
+            pilot.request_stop(Stop::Requested);
+            move |ticks: u32, speed: f32| {
+                let mut o = Truck::at(0.0, 0.0, 0.0).o;
+                o.speed_mps = speed;
+                o.gear = Some(gear);
+                let mut request = None;
+                for _ in 0..ticks {
+                    request = Some(pilot.step(&o));
+                }
+                (pilot.wants_disarm(), request.unwrap().brake > 0.0)
+            }
+        };
+        // Standing: held for the confirmation time, then released.
+        let mut stop = slow(1);
+        assert_eq!(stop(5, 0.1), (false, true), "still rolling");
+        assert_eq!(stop(5, 0.0), (false, true), "not stood long enough");
+        assert!(stop(4, 0.0).0);
+        // Creeping: held for a bounded time only.
+        let mut stop = slow(1);
+        assert_eq!(stop(40, 0.1), (false, true));
+        assert!(stop(12, 0.1).0);
+        // Moving again starts both times over.
+        let mut stop = slow(1);
+        stop(40, 0.1);
+        stop(1, 0.5);
+        assert!(!stop(40, 0.1).0);
+        // Reverse gear: nothing is held below walking pace.
+        assert!(slow(-1)(1, 0.1).0);
     }
 
     #[test]

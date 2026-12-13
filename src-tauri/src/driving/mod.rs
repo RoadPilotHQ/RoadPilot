@@ -780,7 +780,7 @@ mod tests {
                 assert_eq!(rig.core.stats().disarms_encoded, 1);
             } else {
                 rig.alter = |f| f.truck.as_mut().unwrap().speed_mps = Some(0.0);
-                rig.run(200);
+                rig.run(600);
                 assert_eq!(rig.core.state(), State::Disabled);
                 assert_eq!(rig.core.stats().disarms_encoded, 1);
             }
@@ -1218,6 +1218,12 @@ mod tests {
         assert_eq!(rig.core.state(), State::Active, "braking while it moves");
         rig.alter = |f| f.truck.as_mut().unwrap().speed_mps = Some(0.0);
         rig.run(200);
+        assert_eq!(
+            rig.core.state(),
+            State::Active,
+            "the standstill is confirmed first"
+        );
+        rig.run(400);
         assert_eq!(rig.core.state(), State::Disabled);
         assert!(
             !rig.driving.output.is_live(),
