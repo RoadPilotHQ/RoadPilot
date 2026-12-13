@@ -158,7 +158,7 @@ pub fn driving_set_route(
     Ok(())
 }
 
-/// Selects dry run or live output. Only while control is disabled.
+/// Enables or disables live output. Only while control is disabled.
 #[tauri::command]
 pub fn driving_set_live(
     driving: tauri::State<'_, Driving>,

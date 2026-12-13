@@ -43,10 +43,12 @@ async function open(
   takeover = status.takeover,
   refusal: { startRefusal?: DrivingStatus['startRefusal']; refuseActivation?: boolean } = {},
   stop: DrivingStatus['telemetry']['stop'] = null,
+  live = true,
 ) {
   const driving: DrivingBridge = {
     status: vi.fn(async () => ({
       ...status,
+      live,
       takeover,
       startRefusal: refusal.startRefusal,
       telemetry: { ...status.telemetry, stop },
@@ -86,9 +88,10 @@ async function open(
   return { click, card, driving, sent }
 }
 
-it('starts as a dry run and needs a confirmation before live output', async () => {
-  const { click, card, driving, sent } = await open()
-  expect(card().getByText('Dry run · sends nothing')).toBeTruthy()
+it('starts with live output off and needs a confirmation to enable it', async () => {
+  const { click, card, driving, sent } = await open(undefined, {}, null, false)
+  expect(card().getByText('Live output off · sends nothing')).toBeTruthy()
+  expect(card().getByRole('button', { name: 'Start driving' })).toHaveProperty('disabled', true)
   const enable = card().getByRole('button', { name: 'Enable live output' })
   expect(enable).toHaveProperty('disabled', true)
   await click(card().getByRole('checkbox', { name: /I am ready/ }))
@@ -131,7 +134,12 @@ it('shows the acceleration and throttle limits and sends a change with the other
 })
 
 it('keeps live output locked until both steering keys were detected in the game', async () => {
-  const { click, card } = await open({ ...status.takeover, rightSeen: false, ready: false })
+  const { click, card } = await open(
+    { ...status.takeover, rightSeen: false, ready: false },
+    {},
+    null,
+    false,
+  )
   await click(card().getByRole('checkbox', { name: /I am ready/ }))
   expect(card().getByRole('button', { name: 'Enable live output' })).toHaveProperty(
     'disabled',
@@ -141,7 +149,12 @@ it('keeps live output locked until both steering keys were detected in the game'
 })
 
 it('says when steering takeover detection is not running', async () => {
-  const { click, card } = await open({ ...status.takeover, available: false, ready: false })
+  const { click, card } = await open(
+    { ...status.takeover, available: false, ready: false },
+    {},
+    null,
+    false,
+  )
   await click(card().getByRole('checkbox', { name: /I am ready/ }))
   expect(card().getByRole('button', { name: 'Enable live output' })).toHaveProperty(
     'disabled',

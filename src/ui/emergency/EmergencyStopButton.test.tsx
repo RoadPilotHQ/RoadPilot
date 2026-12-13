@@ -42,8 +42,8 @@ const status: DrivingStatus = {
 /** The backend as far as the buttons see it; `trigger` is what the global shortcut does there. */
 function backend() {
   let emergency: EmergencyRecord | null = null
-  const trigger = (outcome: EmergencyRecord['outcome'] = 'disarmed', live = false) => {
-    emergency = { count: (emergency?.count ?? 0) + 1, outcome, live }
+  const trigger = (outcome: EmergencyRecord['outcome'] = 'disarmed') => {
+    emergency = { count: (emergency?.count ?? 0) + 1, outcome }
   }
   const bridge: DrivingBridge = {
     status: vi.fn(async () => ({ ...status, emergency })),
@@ -104,17 +104,13 @@ describe('emergency stop in the top bar', () => {
     const { bridge, trigger } = backend()
     renderLiveApp({ drivingBridge: bridge })
     await wait()
-    trigger('braking', true)
+    trigger('braking')
     await wait()
     expect(screen.getByRole('alert').textContent).toContain('Full brake until the truck stands')
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByRole('alert')).toBeNull()
     await wait()
     expect(screen.queryByRole('alert')).toBeNull()
-
-    trigger('braking', false)
-    await wait()
-    expect(screen.getByRole('alert').textContent).toContain('brake the truck yourself')
 
     await act(async () => void fireEvent.click(stopButton()))
     await wait()

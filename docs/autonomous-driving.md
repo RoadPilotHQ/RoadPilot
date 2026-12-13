@@ -66,8 +66,6 @@ The throttle control does not work on the target speed directly but on an aimed-
 
 The acceleration limit is a control goal, not a guarantee: a downhill road or a very light truck can exceed it for a moment.
 
-**Dry run with a standing truck:** nothing is sent, so the truck never answers and the controller presses harder. From 0 km/h with a 15 km/h target the panel shows about 14 % after 1 s, 26 % after 2.5 s, 34 % after 5 s and stays at the 40 % limit from about 10 s. This is expected.
-
 **Simulated, not measured in a game:** with three simple truck models and targets of 5, 10 and 15 km/h, the highest acceleration was 0.5 m/s² and the highest overshoot about 1 km/h.
 
 ## States
@@ -85,8 +83,7 @@ The acceleration limit is a control goal, not a guarantee: a downhill road or a 
 | Parking brake, at any speed                                      | Brake to a standstill, release                                     |
 | Reverse gear, or rolling backwards                               | Activation refused; else brake to a standstill, release            |
 | Under power below 0.5 m/s for 10 s                               | Release (neutral, engine off, blocked)                             |
-| Live drive: pedal, wheel-angle or parking-brake signal missing   | Activation refused; during a drive release at once                 |
-| Live output selected during a drive begun as a dry run           | Release at once; nothing is sent                                   |
+| Pedal, wheel-angle or parking-brake signal missing               | Activation refused; during a drive release at once                 |
 | Wheels turn against or ignore the command                        | Steering centred, brake to a standstill, release                   |
 | Pause, stale or invalid telemetry, reconnect                     | Fault: release at once, **no braking**                             |
 | A value that is not a number reaches control                     | Release at once, **no braking**, then disarm                       |
@@ -97,7 +94,7 @@ _Release controls now_ disarms immediately from any state. **In a fault the truc
 
 Limits for autonomous driving: steering ±0.5 (rate 0.8/s), throttle 0.6 (the controller itself stops at the selected throttle limit), brake 1.0, speed cap 14 m/s, selectable top speed 5–40 km/h. These are wider than the pipeline's earlier test defaults (0.15, 0.10, 5 m/s).
 
-The takeover, standstill and signal checks compare the truck with what was sent, so **a dry run does not perform them** (parking brake, reverse gear and the braking throttle cut do apply).
+**No drive without live output.** Live output is off at every start of the application. Until you enable it, _Start driving_ is unavailable and the backend refuses every activation, also from the Control section.
 
 ## Taking over
 
@@ -113,8 +110,7 @@ It does exactly what the _Emergency stop_ buttons do: all three call one backend
 
 | State when triggered | What happens                                                                                                                                                         |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Driving, live        | Throttle 0 and full brake at once. The controller keeps steering along the route until the truck stands (steer yourself to take the wheel), then releases everything |
-| Driving, dry run     | The same is calculated but nothing is sent: brake the truck yourself. The dry run ends when the truck stands                                                         |
+| Driving              | Throttle 0 and full brake at once. The controller keeps steering along the route until the truck stands (steer yourself to take the wheel), then releases everything |
 | Armed or disabled    | Disarmed at once, no braking                                                                                                                                         |
 | Fault                | Stays in fault; control was already released                                                                                                                         |
 
@@ -138,7 +134,7 @@ Limits:
 - While RoadPilot runs, the game and other applications no longer receive the combination.
 - Windows matches the modifiers exactly: with an extra modifier held, for example one the game uses for shifting, the shortcut does not fire.
 - Windows reserves F12 for debuggers: with a debugger attached, a combination with F12 may not arrive.
-- **Not yet tried with the game in front.** Before the first live drive, press it in ATS or ETS2 in a dry run and check that RoadPilot reacts.
+- **Not yet tried with the game in front.** Before relying on it, press it in ATS or ETS2 with the truck standing and check that RoadPilot reacts.
 
 ## Steering takeover
 
@@ -163,8 +159,7 @@ Limits:
 | A monitored device disconnects (also a gamepad switching itself off)             | Handled like a takeover                                                          |
 | It reconnects                                                                    | Watched again, nothing resumes; it must be seen again before the next live drive |
 | Detection silent for over 200 ms                                                 | Handled like a takeover                                                          |
-| A and D, or a monitored device or the mouse, not yet seen with the game in front | Live output cannot be selected, and no live drive starts                         |
-| Dry run                                                                          | Your input does not end it                                                       |
+| A and D, or a monitored device or the mouse, not yet seen with the game in front | Live output cannot be enabled, and no drive starts                               |
 
 The panel lists the gamepads and wheels found, with the axes that take over. Choose them while control is disabled. The choice lasts until RoadPilot is closed.
 
@@ -189,9 +184,8 @@ The reaction takes about one control tick (up to roughly 0.1 s); not measured in
 3. Pedals read 0 at rest in the game (see Setup).
 4. Engine on, automatic gearbox in Drive, parking brake off.
 5. Empty, flat, straight road; no trailer for the first attempt; you watch the road, ready on the keyboard.
-6. A dry run on the same road first.
 
-Live output is off at every start of the application and can only be selected while disabled. Driving starts only with _Start driving_.
+Live output is off at every start of the application and can only be enabled or disabled while control is disabled. Driving starts only with _Start driving_.
 
 ## Setup
 
@@ -224,7 +218,7 @@ Click into the game during the 10 s delay. Expected: the wheel turns left with t
 
 ## Test levels
 
-Run them in order and stop at the first failure. Record each with the [ATS validation drive](ats-validation.md) where useful.
+Run them in order and stop at the first failure. Record them with the [diagnostic recorder](telemetry.md#diagnostic-recording) where useful.
 
 | Level              | Setup                             | Passes when                                                                                    | Status                 |
 | ------------------ | --------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------- |
@@ -235,8 +229,6 @@ Run them in order and stop at the first failure. Record each with the [ATS valid
 | 5 Route            | A short route with junctions      | Follows it and stops at the destination                                                        | Not run                |
 
 A closed test-track lap was driven live on 2026-12-13 ([live-tests.md](live-tests.md)). It does not count as level 3 or 4: their criteria (speed band, takeover, curve slowdown) were not measured or tested.
-
-Before level 3, do a dry run on the same road: the panel then shows what would be commanded while you drive.
 
 ## Known gaps
 

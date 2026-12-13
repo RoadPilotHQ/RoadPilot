@@ -57,14 +57,15 @@ pub enum RuntimeCode {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModeCode {
-    DryRun,
+    /// Live output is not selected: nothing is sent to the game.
+    Off,
     Live,
 }
 
 impl From<OperatingMode> for ModeCode {
     fn from(mode: OperatingMode) -> Self {
         match mode {
-            OperatingMode::DryRun => ModeCode::DryRun,
+            OperatingMode::DryRun => ModeCode::Off,
             OperatingMode::Live => ModeCode::Live,
         }
     }
@@ -675,7 +676,7 @@ impl ControlStatus {
     pub fn unavailable() -> Self {
         Self {
             runtime: RuntimeCode::Unavailable,
-            mode: ModeCode::DryRun,
+            mode: ModeCode::Off,
             state: StateCode::Disabled,
             permits_output: false,
             now_ms: 0,
@@ -1219,7 +1220,7 @@ mod tests {
     #[test]
     fn codes_serialize_as_stable_camel_case_strings() {
         assert_eq!(json!(StateCode::Fault), json!("fault"));
-        assert_eq!(json!(ModeCode::DryRun), json!("dryRun"));
+        assert_eq!(json!(ModeCode::Off), json!("off"));
         assert_eq!(json!(RuntimeCode::Unavailable), json!("unavailable"));
         assert_eq!(json!(DeliveryCode::NotTransmitted), json!("notTransmitted"));
         assert_eq!(json!(CommandCode::ResetFault), json!("resetFault"));
@@ -1301,11 +1302,11 @@ mod tests {
     }
 
     #[test]
-    fn the_unavailable_status_is_disarmed_dry_run() {
+    fn the_unavailable_status_is_disarmed_with_output_off() {
         let s = ControlStatus::unavailable();
         assert_eq!(s.runtime, RuntimeCode::Unavailable);
         assert_eq!(s.state, StateCode::Disabled);
-        assert_eq!(s.mode, ModeCode::DryRun);
+        assert_eq!(s.mode, ModeCode::Off);
         assert!(!s.permits_output);
         let v = json!(s);
         assert_eq!(v["telemetry"]["freshness"], "noFrame");

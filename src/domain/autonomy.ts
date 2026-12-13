@@ -19,6 +19,7 @@ export type StopCode =
   | 'atRouteEnd'
   | 'notAtLapStart'
   | 'justStopped'
+  | 'liveOutputOff'
   | 'signalsMissing'
   | 'takeoverNotReady'
   | 'steeringHeld'
@@ -62,7 +63,6 @@ export interface SteeringDevice {
 export interface EmergencyRecord {
   count: number
   outcome: 'braking' | 'disarmed' | 'unconfirmed'
-  live: boolean
 }
 
 export interface DrivingStatus {

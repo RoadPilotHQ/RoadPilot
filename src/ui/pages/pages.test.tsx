@@ -33,7 +33,7 @@ describe('pages', () => {
     fireEvent.click(display.getByRole('radio', { name: 'US' }))
     expect(display.getByRole('radio', { name: 'US' })).toHaveAttribute('aria-checked', 'true')
     expect(JSON.parse(localStorage.getItem(PREFERENCES_KEY)!).units).toBe('imperial')
-    expect(region('Safety').getByText(/dry run at every start/)).toBeInTheDocument()
+    expect(region('Safety').getByText(/Live output is off at every start/)).toBeInTheDocument()
   })
 
   it('logs link changes of the session and can clear them', async () => {
@@ -51,7 +51,7 @@ describe('pages', () => {
     expect(log.getByText('Nothing has happened in this session yet.')).toBeInTheDocument()
   })
 
-  it('states honestly what is implemented, partial, dry run and planned', () => {
+  it('states honestly what is implemented, partial and planned', () => {
     renderLiveApp()
     go('About')
     expect(screen.getByText(/^Version \d+\.\d+\.\d+/)).toBeInTheDocument()

@@ -467,7 +467,7 @@ button:focus-visible {
   }
 }
 
-/* Control (dry run) */
+/* Control */
 .control-header {
   display: flex;
   flex-wrap: wrap;
@@ -590,12 +590,6 @@ button:focus-visible {
 .stage-done {
   border-color: var(--green);
   color: #2d6237;
-}
-
-.stage-dry-run {
-  border-style: dashed;
-  border-color: var(--amber);
-  color: #6b4d12;
 }
 
 .control-decisions {
@@ -1580,8 +1574,7 @@ button:focus-visible {
   color: var(--green);
 }
 
-.feature-partial,
-.feature-dryRun {
+.feature-partial {
   color: var(--amber);
 }
 
@@ -1880,12 +1873,7 @@ button:focus-visible {
   margin-top: 8px;
 }
 
-/* ATS validation drive */
-.validation-ready {
-  font-weight: 600;
-}
-
-.validation-confirm {
+.confirm-check {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1897,54 +1885,6 @@ button:focus-visible {
   padding: 4px 10px 8px;
   border: 1px solid currentcolor;
   border-radius: 8px;
-}
-
-.validation-recording {
-  margin-top: 10px;
-  padding: 10px;
-  border: 2px solid #b34700;
-  border-radius: 8px;
-}
-
-.validation-scenarios,
-.validation-checks {
-  margin: 10px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.validation-scenarios li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.validation-scenarios li > div {
-  display: flex;
-  flex-direction: column;
-}
-
-.validation-checks li {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 13px;
-}
-
-.validation-check-problem strong {
-  color: #b34700;
-}
-
-.validation-check-notEnoughData strong {
-  color: var(--text-muted);
-  font-weight: 400;
-}
-
-.validation-path {
-  overflow-wrap: anywhere;
 }
 
 /* Autonomous driving */

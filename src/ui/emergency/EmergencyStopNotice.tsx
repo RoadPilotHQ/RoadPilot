@@ -1,12 +1,6 @@
 import { useState } from 'react'
-import type { EmergencyRecord } from '@/domain/autonomy'
 import { useDriving } from '@/state/DrivingProvider'
 import { useVehicleFormat } from '../vehicle/format'
-
-function detail({ outcome, live }: EmergencyRecord) {
-  if (outcome !== 'braking') return `emergency.${outcome}` as const
-  return live ? 'emergency.braking' : 'emergency.brakingDryRun'
-}
 
 /** Confirms each emergency stop, from a button or the shortcut, until it is dismissed. */
 export function EmergencyStopNotice() {
@@ -25,7 +19,7 @@ export function EmergencyStopNotice() {
   return (
     <div className="emergency-notice" role="alert">
       <p>
-        {f.t('emergency.triggered')} {f.t(detail(record))}
+        {f.t('emergency.triggered')} {f.t(`emergency.${record.outcome}`)}
       </p>
       <button type="button" className="control-button" onClick={() => setDismissed(record.count)}>
         {f.t('emergency.dismiss')}

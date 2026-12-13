@@ -98,7 +98,7 @@ export function secondsAgo(status: ControlStatus, atMs: number): string {
 
 /**
  * The three stages of the last tick's output. A command is generated and encoded; a disarm is
- * encoded but not generated from a request; nothing is ever transmitted in dry run.
+ * encoded but not generated from a request.
  */
 export interface OutputStages {
   kind: 'idle' | 'command' | 'disarm' | 'withheld'

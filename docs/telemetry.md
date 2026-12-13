@@ -65,7 +65,7 @@ Since RoadPilot-Telemetry `6a51cde` the plugin stamps every frame with Windows Q
 
 This telemetry integration is read-only and has no control path. Control uses a different part of the SCS SDK, the Input SDK, in a different plugin from [RoadPilot-SDK](https://github.com/RoadPilotHQ/RoadPilot-SDK) (`roadpilot-input.dll`, pipe `\\.\pipe\roadpilot-input-v1`). That plugin registers a generic input device with throttle, brake and steering axes; the user binds them manually in the game. The protocol, limits and safety rules are specified only in its [PROTOCOL.md](https://github.com/RoadPilotHQ/RoadPilot-SDK/blob/main/docs/PROTOCOL.md).
 
-State in this application: **no component sends commands to that pipe.** The control pipeline ([control.md](control.md)) encodes the protocol in dry run every 40 ms, independently of the 10 Hz telemetry engine described below, reading the raw frames through a second receiver of the engine's frame channel, and discards every message; the pipe is never opened. Steering range, sign and interaction with manual controls are unverified in ATS and ETS2. The steering values in the telemetry (`steeringInput`, `steeringEffective`) are readings of the game state, not commands.
+State in this application: **commands reach that pipe only while live output is enabled.** The control pipeline ([control.md](control.md)) encodes the protocol every 40 ms, independently of the 10 Hz telemetry engine described below, reading the raw frames through a second receiver of the engine's frame channel, and sends nothing: only the output gate opens the pipe, and only while live output is enabled. Steering range, sign and interaction with manual controls are unverified in ATS and ETS2. The steering values in the telemetry (`steeringInput`, `steeringEffective`) are readings of the game state, not commands.
 
 ## Data flow
 
@@ -121,7 +121,7 @@ $env:ROADPILOT_TELEMETRY_RECORD = "C:\RoadPilotLogs\drive-2026-11-13.jsonl"
 
 **Effect on control:** the control thread only hands each record to a bounded queue (16,384 records) with a non-blocking `try_send`; when the queue is full the record is dropped and counted, never waited for. Serialization and file writes run on a separate writer thread, which polls the queue and never blocks in a receive, so a sender never contends a lock with it. Frames are observed on their own thread at above-normal priority, below the two control threads. A frame that was replaced in the channel before the recorder saw it appears as a `sequenceGap`, never silently. On exit the application stops control first, then writes out the queue completely and closes the file with the `end` record.
 
-**Status:** unit-tested (on/off, format, sequence gaps, session change, pause, feed loss, control records beyond the ring capacity, queue overflow, write errors, complete drain on finish) and dry-run tested in the release application with synthetic 60 Hz frames (300 of 300 frames, no gap, complete). Not yet used in ATS or ETS2.
+**Status:** unit-tested (on/off, format, sequence gaps, session change, pause, feed loss, control records beyond the ring capacity, queue overflow, write errors, complete drain on finish) and tested without transmission in the release application with synthetic 60 Hz frames (300 of 300 frames, no gap, complete). Not yet used in ATS or ETS2.
 
 ## Connection states
 
@@ -233,19 +233,19 @@ Route Advisor values as provided by the game: `distanceKm` (from metres), `etaMi
 
 Implementation and verification are tracked separately. "Automated" means unit and integration tests with mocked data, a fake SCS host and the real pipe — not a running game.
 
-| Area                                                                  | Implemented              | Automated tests | ATS live              | ETS2 live      |
-| --------------------------------------------------------------------- | ------------------------ | --------------- | --------------------- | -------------- |
-| Connection, pause/resume, game exit, reconnect (schema 1 plugin)      | Yes                      | Yes             | **Verified** (1.62.x) | Not yet tested |
-| Speed, RPM, gear (schema 1 plugin)                                    | Yes                      | Yes             | **Verified** (1.62.x) | Not yet tested |
-| Schema 2 plugin: connection, persistent pipe, reconnect               | Yes                      | Yes             | Not yet tested        | Not yet tested |
-| Fuel, engine, temperatures, cruise control                            | Yes                      | Yes             | Not yet tested        | Not yet tested |
-| Dynamics and inputs                                                   | Yes                      | Yes             | Not yet tested        | Not yet tested |
-| Position and orientation                                              | Yes                      | Yes             | Not yet tested        | Not yet tested |
-| Job, deadline, delivered/cancelled                                    | Yes                      | Yes             | Not yet tested        | Not yet tested |
-| Navigation (distance, ETA, speed limit)                               | Yes                      | Yes             | Not yet tested        | Not yet tested |
-| Game time                                                             | Yes                      | Yes             | Not yet tested        | Not yet tested |
-| Raw frames to the dry-run control pipeline ([control.md](control.md)) | Yes                      | Yes             | Not yet tested        | Not yet tested |
-| Weather, rain, traffic                                                | Not available in the SDK | —               | —                     | —              |
+| Area                                                             | Implemented              | Automated tests | ATS live              | ETS2 live      |
+| ---------------------------------------------------------------- | ------------------------ | --------------- | --------------------- | -------------- |
+| Connection, pause/resume, game exit, reconnect (schema 1 plugin) | Yes                      | Yes             | **Verified** (1.62.x) | Not yet tested |
+| Speed, RPM, gear (schema 1 plugin)                               | Yes                      | Yes             | **Verified** (1.62.x) | Not yet tested |
+| Schema 2 plugin: connection, persistent pipe, reconnect          | Yes                      | Yes             | Not yet tested        | Not yet tested |
+| Fuel, engine, temperatures, cruise control                       | Yes                      | Yes             | Not yet tested        | Not yet tested |
+| Dynamics and inputs                                              | Yes                      | Yes             | Not yet tested        | Not yet tested |
+| Position and orientation                                         | Yes                      | Yes             | Not yet tested        | Not yet tested |
+| Job, deadline, delivered/cancelled                               | Yes                      | Yes             | Not yet tested        | Not yet tested |
+| Navigation (distance, ETA, speed limit)                          | Yes                      | Yes             | Not yet tested        | Not yet tested |
+| Game time                                                        | Yes                      | Yes             | Not yet tested        | Not yet tested |
+| Raw frames to the control pipeline ([control.md](control.md))    | Yes                      | Yes             | Not yet tested        | Not yet tested |
+| Weather, rain, traffic                                           | Not available in the SDK | —               | —                     | —              |
 
 The complete path from pipe to dashboard was additionally exercised in the running desktop app without a game, by writing the shared schema 2 fixture frame into the real pipe over one persistent connection.
 

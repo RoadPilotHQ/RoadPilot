@@ -77,7 +77,7 @@ export function AutonomyCard() {
     <Card label={f.t('autonomy.title')} className={`autonomy autonomy-${tone(state)}`}>
       <div className="control-preview-head">
         <h2 className="card-title">{f.t('autonomy.title')}</h2>
-        <span className="tag">{f.t(status?.live ? 'autonomy.live' : 'autonomy.dryRun')}</span>
+        <span className="tag">{f.t(status?.live ? 'autonomy.live' : 'autonomy.off')}</span>
       </div>
       <p role="status" className="autonomy-state">
         {f.t(`autonomy.state.${state}`)}
@@ -90,7 +90,10 @@ export function AutonomyCard() {
           type="button"
           className="control-button"
           disabled={
-            !available || !status?.hasRoute || !['disabled', 'armed'].includes(controlState)
+            !available ||
+            !status?.live ||
+            !status.hasRoute ||
+            !['disabled', 'armed'].includes(controlState)
           }
           onClick={() => void start()}
         >
@@ -127,6 +130,7 @@ export function AutonomyCard() {
       ) : null}
 
       {!available ? <p className="nav-hint">{f.t('autonomy.desktopOnly')}</p> : null}
+      {status && !status.live ? <p className="nav-hint">{f.t('autonomy.liveFirst')}</p> : null}
       {status && !status.hasRoute ? <p className="nav-hint">{f.t('autonomy.noRoute')}</p> : null}
       {position && position.alignment === 'unverified' ? (
         <p className="nav-hint">{f.t('autonomy.alignment')}</p>
@@ -274,7 +278,7 @@ export function AutonomyCard() {
               {device.axes.length === 0 ? ` · ${f.t('autonomy.devices.unsupported')}` : ''}
             </p>
             {device.axes.map((axis) => (
-              <label key={axis.id} className="validation-confirm">
+              <label key={axis.id} className="confirm-check">
                 <input
                   type="checkbox"
                   checked={axis.monitored}
@@ -291,7 +295,7 @@ export function AutonomyCard() {
         {takeover && takeover.devices.length === 0 ? (
           <p className="note">{f.t('autonomy.devices.none')}</p>
         ) : null}
-        <label className="validation-confirm">
+        <label className="confirm-check">
           <input
             type="checkbox"
             checked={takeover?.mouseMonitored ?? false}
@@ -304,7 +308,7 @@ export function AutonomyCard() {
         </label>
       </fieldset>
 
-      <label className="validation-confirm">
+      <label className="confirm-check">
         <input
           type="checkbox"
           checked={understood}
@@ -327,7 +331,7 @@ export function AutonomyCard() {
           setUnderstood(false)
         }}
       >
-        {f.t(status?.live ? 'autonomy.toDryRun' : 'autonomy.toLive')}
+        {f.t(status?.live ? 'autonomy.toOff' : 'autonomy.toLive')}
       </button>
     </Card>
   )

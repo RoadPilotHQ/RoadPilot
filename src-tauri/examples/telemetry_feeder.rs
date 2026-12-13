@@ -2,7 +2,7 @@
 //!
 //! Connects to the application's telemetry pipe as the game plugin would and writes schema 2
 //! frames at 60 Hz, based on the shared test fixture, at a speed below the control test speed
-//! cap so that control can be armed in dry run. It writes only to the read-only *telemetry*
+//! cap so that control can be armed without live output. It writes only to the read-only *telemetry*
 //! pipe; it never touches the input plugin.
 //!
 //! Usage: `cargo run --release --example telemetry_feeder -- [seconds] [speed_mps]`

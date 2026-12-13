@@ -470,7 +470,7 @@ impl<W: Write> Writer<W> {
                 "app": "roadpilot",
                 "appVersion": env!("CARGO_PKG_VERSION"),
                 "queueCapacity": self.capacity,
-                "note": "Diagnostics only. Dry run: nothing is transmitted to the game.",
+                "note": "Diagnostics only. The recorder itself sends nothing to the game.",
             }),
             "start",
             self.clock.base,

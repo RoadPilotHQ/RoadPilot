@@ -1,6 +1,6 @@
 # Vehicle data dashboard
 
-The **Vehicle Data** section of the dashboard shows the truck's state from ETS2 or ATS telemetry. It is a **display only**: it reads the existing telemetry path described in [telemetry.md](telemetry.md), adds no control path, sends nothing to the game and changes nothing in the control pipeline (which stays in dry run, supervisor disabled; see [control.md](control.md)).
+The **Vehicle Data** section of the dashboard shows the truck's state from ETS2 or ATS telemetry. It is a **display only**: it reads the existing telemetry path described in [telemetry.md](telemetry.md), adds no control path, sends nothing to the game and changes nothing in the control pipeline (supervisor disabled; see [control.md](control.md)).
 
 > **Status:** implemented and covered by automated tests with synthetic data and an offline replay of recorded drives. **Not verified in a running game.** Which values ETS2 and ATS actually deliver is tracked in [telemetry.md](telemetry.md#verification-status).
 

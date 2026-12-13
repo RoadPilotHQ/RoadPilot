@@ -13,7 +13,7 @@ import {
 const RECENT = 5
 
 /**
- * Status and operator commands of the dry-run control pipeline.
+ * Status and operator commands of the control pipeline.
  *
  * The UI is never the safety authority: every button only sends a request, and the backend
  * supervisor accepts or refuses it. Disarm is always rendered, always enabled, and needs no
@@ -45,7 +45,7 @@ export function ControlCard() {
         >
           {stateText}
         </span>
-        <span className="tag control-mode">{t(`control.mode.${status?.mode ?? 'dryRun'}`)}</span>
+        <span className="tag control-mode">{t(`control.mode.${status?.mode ?? 'off'}`)}</span>
       </div>
 
       <div className="control-actions" role="group" aria-label={t('control.actions')}>
@@ -102,9 +102,7 @@ export function ControlCard() {
         </p>
       )}
 
-      <p className="note">
-        {t(status?.mode === 'live' ? 'control.liveNote' : 'control.dryRunNote')}
-      </p>
+      <p className="note">{t(status?.mode === 'live' ? 'control.liveNote' : 'control.offNote')}</p>
     </section>
   )
 }
@@ -201,7 +199,6 @@ function ControlDetails({ status }: { status: ControlStatus }) {
                 <span className={`tag ${stages.encoded ? 'stage-done' : ''}`}>
                   {t(stages.encoded ? 'control.stage.encoded' : 'control.stage.notEncoded')}
                 </span>
-                <span className="tag stage-dry-run">{t('control.stage.notTransmitted')}</span>
               </span>
             ) : null}
           </span>

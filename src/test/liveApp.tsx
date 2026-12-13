@@ -4,7 +4,6 @@ import { createTelemetrySource, type TelemetryBridge } from '@/backend/telemetry
 import { App } from '@/app/App'
 import type { MapSource } from '@/backend/mapSource'
 import type { NavigationSource } from '@/backend/navigationSource'
-import type { ReportExporter } from '@/backend/reportExporter'
 import type { DrivingBridge } from '@/backend/drivingSource'
 import type { ControlSource } from '@/backend/controlSource'
 import type { ShortcutBridge } from '@/backend/shortcutSource'
@@ -14,14 +13,12 @@ import { update } from './telemetryFixtures'
 export function renderLiveApp({
   mapSource,
   navigationSource,
-  reportExporter,
   drivingBridge,
   controlSource,
   shortcutBridge,
 }: {
   mapSource?: MapSource
   navigationSource?: NavigationSource
-  reportExporter?: ReportExporter
   drivingBridge?: DrivingBridge
   controlSource?: ControlSource
   shortcutBridge?: ShortcutBridge
@@ -39,7 +36,6 @@ export function renderLiveApp({
       source={createTelemetrySource(bridge)}
       mapSource={mapSource}
       navigationSource={navigationSource}
-      reportExporter={reportExporter}
       drivingBridge={drivingBridge}
       controlSource={controlSource}
       shortcutBridge={shortcutBridge}

@@ -112,8 +112,6 @@ pub enum StopOutcome {
 pub struct EmergencyRecord {
     pub count: u64,
     pub outcome: StopOutcome,
-    /// Whether output was live; in a dry run nothing reaches the game.
-    pub live: bool,
 }
 
 /// Shared by the application commands and the control loop.
@@ -123,11 +121,23 @@ pub struct Driving {
     pub output: Arc<OutputSwitch>,
     pub steering: Arc<SteeringMonitor>,
     emergency: Arc<Mutex<Option<(Instant, EmergencyRecord)>>>,
+    /// Simulation tests only: drive without selecting live output, so nothing is written.
+    #[cfg(test)]
+    unsent: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Driving {
     pub fn pilot(&self) -> MutexGuard<'_, Pilot> {
         self.pilot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether a drive may be computed: only with live output selected.
+    fn output_selected(&self) -> bool {
+        #[cfg(test)]
+        if self.unsent.load(std::sync::atomic::Ordering::SeqCst) {
+            return true;
+        }
+        self.output.is_live()
     }
 
     fn emergency(&self) -> MutexGuard<'_, Option<(Instant, EmergencyRecord)>> {
@@ -146,7 +156,6 @@ impl Driving {
             EmergencyRecord {
                 count,
                 outcome: StopOutcome::Unconfirmed,
-                live: self.output.is_live(),
             },
         ));
         count
@@ -175,7 +184,6 @@ impl Driving {
         Box::new(Source {
             driving: self.clone(),
             last: IDLE,
-            live: false,
             done: false,
         })
     }
@@ -191,22 +199,19 @@ const IDLE: ControlRequest = ControlRequest {
 struct Source {
     driving: Driving,
     last: ControlRequest,
-    /// Whether this drive began with live output.
-    live: bool,
     done: bool,
 }
 
 impl RequestSource for Source {
     fn next_request(&mut self, state: &VehicleState) -> ControlRequest {
-        // A drive that began as a dry run has its live checks off: it never goes live.
-        if !self.live && self.driving.output.is_live() {
+        // Without live output there is nothing to drive.
+        if !self.driving.output_selected() {
             self.done = true;
             self.last = IDLE;
             return IDLE;
         }
-        // Only a live drive is taken over: a dry run sends nothing and the player drives.
-        let manual = self.live
-            && (self.driving.steering.taken() || !self.driving.steering.available(Instant::now()));
+        let manual =
+            self.driving.steering.taken() || !self.driving.steering.available(Instant::now());
         // The loop never waits: while an application command holds the controller, the
         // previous request stands for one tick.
         let mut pilot = match self.driving.pilot.try_lock() {
@@ -222,7 +227,7 @@ impl RequestSource for Source {
             }
             Err(TryLockError::WouldBlock) => return self.last,
         };
-        self.last = if self.live && !reports_driver_signals(state) {
+        self.last = if !reports_driver_signals(state) {
             pilot.let_go()
         } else {
             pilot.step(&Observation {
@@ -236,14 +241,15 @@ impl RequestSource for Source {
 
     fn may_activate(&mut self, state: &VehicleState) -> bool {
         let steering = &self.driving.steering;
-        let live = self.driving.output.is_live();
         let held_back = if self.driving.restart_held(Instant::now()) {
             Some(Stop::JustStopped)
-        } else if live && !reports_driver_signals(state) {
+        } else if !self.driving.output_selected() {
+            Some(Stop::LiveOutputOff)
+        } else if !reports_driver_signals(state) {
             Some(Stop::SignalsMissing)
-        } else if live && !steering.ready(Instant::now()) {
+        } else if !steering.ready(Instant::now()) {
             Some(Stop::TakeoverNotReady)
-        } else if live && steering.held() {
+        } else if steering.held() {
             Some(Stop::SteeringHeld)
         } else {
             None
@@ -262,10 +268,7 @@ impl RequestSource for Source {
     fn activated(&mut self) {
         // A request of an earlier drive must never stand in for the first one of this drive.
         self.last = IDLE;
-        self.live = self.driving.output.is_live();
-        let mut pilot = self.driving.pilot();
-        pilot.reset();
-        pilot.observe_only = !self.live;
+        self.driving.pilot().reset();
         self.done = false;
     }
 
@@ -303,6 +306,7 @@ mod tests {
     use crate::control::vehicle::test_support::{RECEIVED_QPC, slow_frame};
     use crate::control::watchdog::{Heartbeat, SUPERVISOR_TIMEOUT, Watchdog};
     use roadpilot_telemetry_client::{ReceivedTelemetryFrame, TelemetryFrame};
+    use std::sync::atomic::Ordering::SeqCst;
     use std::time::Duration;
     use tokio::io::AsyncReadExt;
     use tokio::net::windows::named_pipe::{NamedPipeServer, PipeMode, ServerOptions};
@@ -411,11 +415,8 @@ mod tests {
     }
 
     #[test]
-    fn a_dry_run_drive_passes_through_the_gate_and_is_disarmed_through_it() {
-        let mut rig = Rig::new();
-        rig.run(200);
-        assert!(rig.command(Command::Arm));
-        assert!(rig.command(Command::Activate));
+    fn a_simulated_drive_passes_through_the_gate_and_is_disarmed_through_it() {
+        let mut rig = engaged();
         rig.run(400);
         assert_eq!(rig.core.state(), State::Active);
         assert!(rig.driving.pilot().telemetry().length_m > 0.0);
@@ -442,8 +443,11 @@ mod tests {
         rig.driving.pilot().telemetry().throttle
     }
 
+    /// A drive with every live check, on a core whose output writes nothing.
     fn engaged() -> Rig {
         let mut rig = Rig::new();
+        rig.driving.unsent.store(true, SeqCst);
+        prove(&rig.driving.steering);
         rig.run(200);
         assert!(rig.command(Command::Arm));
         assert!(rig.command(Command::Activate));
@@ -453,6 +457,8 @@ mod tests {
     #[test]
     fn no_drive_starts_right_after_an_emergency_stop() {
         let mut rig = Rig::new();
+        rig.driving.unsent.store(true, SeqCst);
+        prove(&rig.driving.steering);
         rig.run(200);
         let number = rig.driving.emergency_pressed();
         rig.driving.emergency_done(number, StopOutcome::Disarmed);
@@ -482,10 +488,7 @@ mod tests {
         // A late answer of an earlier stop does not replace the newest.
         rig.driving.emergency_done(1, StopOutcome::Unconfirmed);
         let last = rig.driving.last_emergency().unwrap();
-        assert_eq!(
-            (last.count, last.outcome, last.live),
-            (3, StopOutcome::Braking, false)
-        );
+        assert_eq!((last.count, last.outcome), (3, StopOutcome::Braking));
     }
 
     #[test]
@@ -519,10 +522,9 @@ mod tests {
 
     type Alter = fn(&mut TelemetryFrame);
 
-    /// Drives as with live output, without opening any pipe: only the controller is told.
-    fn judged_as_live(alter: fn(&mut TelemetryFrame)) -> Rig {
+    /// A running drive whose simulated game then changes.
+    fn driving_then(alter: fn(&mut TelemetryFrame)) -> Rig {
         let mut rig = engaged();
-        rig.driving.pilot().observe_only = false;
         rig.run(400);
         assert_eq!(rig.core.state(), State::Active);
         rig.alter = alter;
@@ -546,7 +548,7 @@ mod tests {
             ),
         ];
         for (alter, expected) in cases {
-            let mut rig = judged_as_live(alter);
+            let mut rig = driving_then(alter);
             // The parking brake and reverse gear brake first and release at a standstill.
             rig.run(600);
             assert_eq!(rig.driving.pilot().telemetry().stop, Some(expected));
@@ -565,7 +567,7 @@ mod tests {
 
     #[test]
     fn a_standing_truck_the_game_holds_is_not_taken_over() {
-        let mut rig = judged_as_live(|f| {
+        let mut rig = driving_then(|f| {
             f.truck.as_mut().unwrap().speed_mps = Some(0.0);
             let inputs = f.inputs.as_mut().unwrap();
             inputs.brake_effective = Some(1.0);
@@ -579,7 +581,7 @@ mod tests {
 
     #[test]
     fn a_truck_that_never_moves_ends_in_disarmed() {
-        let mut rig = judged_as_live(|f| f.truck.as_mut().unwrap().speed_mps = Some(0.0));
+        let mut rig = driving_then(|f| f.truck.as_mut().unwrap().speed_mps = Some(0.0));
         rig.run(11_000);
         assert_eq!(rig.driving.pilot().telemetry().stop, Some(Stop::NotMoving));
         assert_eq!(rig.core.state(), State::Disabled);
@@ -616,7 +618,6 @@ mod tests {
             remove(&mut lacking);
             let driving = on_a_route();
             let mut source = driving.source();
-            assert!(source.may_activate(&lacking), "a dry run may");
             driving.output.set_live(true);
             prove(&driving.steering);
             assert!(!source.may_activate(&lacking));
@@ -633,14 +634,20 @@ mod tests {
     }
 
     #[test]
-    fn a_dry_run_drive_never_goes_live() {
+    fn no_drive_starts_until_live_output_is_enabled() {
         let driving = on_a_route();
         let mut source = driving.source();
+        prove(&driving.steering);
+        assert!(!driving.output.is_live(), "off at every start");
+        assert!(!source.may_activate(&standing_state()));
+        assert_eq!(driving.pilot().refusal, Some(Stop::LiveOutputOff));
+        driving.output.set_live(true);
+        assert!(source.may_activate(&standing_state()));
         source.activated();
         for _ in 0..50 {
             source.next_request(&standing_state());
         }
-        driving.output.set_live(true);
+        driving.output.set_live(false);
         assert_eq!(source.next_request(&standing_state()), IDLE);
         assert!(source.wants_disarm());
     }
@@ -952,29 +959,16 @@ mod tests {
     }
 
     #[test]
-    fn a_dry_run_is_not_ended_by_the_players_steering() {
-        let driving = on_a_route();
-        let mut source = driving.source();
-        assert!(source.may_activate(&standing_state()));
-        source.activated();
-        driving.steering.observe(LEFT, Instant::now());
-        assert!(source.next_request(&standing_state()).steering.is_some());
-        assert!(!source.wants_disarm());
-        assert_eq!(driving.output.written(), 0);
-    }
-
-    #[test]
     fn a_new_activation_never_repeats_the_last_drives_request() {
         let driving = Driving::default();
         let mut source = driving.source();
         driving
             .pilot()
             .set_path(pilot::Path::new([[0.0, 0.0], [0.0, -500.0]]));
-        let mut frame = slow_frame(7, 1, 1_000);
-        frame.truck.as_mut().unwrap().speed_mps = Some(0.0);
-        let p = frame.placement.as_mut().unwrap();
-        (p.x, p.z, p.heading) = (0.0, 0.0, 0.0);
-        let state = VehicleState::from_frame(&frame).unwrap();
+        driving.output.set_live(true);
+        prove(&driving.steering);
+        let state = standing_state();
+        assert!(source.may_activate(&state));
         source.activated();
         let mut last = IDLE;
         for _ in 0..100 {
@@ -991,6 +985,8 @@ mod tests {
     #[test]
     fn activation_is_refused_without_a_route_to_take_over() {
         let mut rig = Rig::new();
+        rig.driving.unsent.store(true, SeqCst);
+        prove(&rig.driving.steering);
         rig.driving.pilot().set_path(None);
         rig.run(200);
         assert!(rig.command(Command::Arm));
@@ -1001,6 +997,8 @@ mod tests {
     #[test]
     fn a_refused_start_says_why_until_one_is_accepted() {
         let mut rig = Rig::new();
+        rig.driving.unsent.store(true, SeqCst);
+        prove(&rig.driving.steering);
         rig.driving
             .pilot()
             .set_path(pilot::Path::driven([[400.0, -50.0], [100.0, -50.0]]));

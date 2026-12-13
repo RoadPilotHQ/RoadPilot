@@ -1,14 +1,14 @@
-# Control pipeline (dry run)
+# Control pipeline
 
 This page describes the supervised control pipeline built in Phase 4.4 and its rules. [autonomous-driving.md](autonomous-driving.md) describes the driving controller that now uses it.
 
 ## Current status
 
-- **Dry run unless live output is selected.** Every application start is a dry run. When the user selects live output on the Driving page, the output gate (now integrated) writes the commands to the input plugin's pipe (`roadpilot-input-v1`) through `control/gate/live.rs`, the only code that can.
+- **Nothing is sent unless live output is enabled.** Live output is off at every application start. When the user enables it on the Driving page, the output gate writes the commands to the input plugin's pipe (`roadpilot-input-v1`) through `control/gate/live.rs`, the only code that can. The application's controller cannot be activated without it.
 - **Little has been verified in gameplay.** One autonomous test-track lap has been driven in ATS ([live-tests.md](live-tests.md)). The individual rules on this page are verified by automated tests with simulated frames.
 - **The input plugin has not been tested in-game.** Whether ATS or ETS2 accept its axes, the steering sign and range, and the interaction with manual controls are unverified.
 - **The application's envelope** is wider than the pipeline defaults listed under Safety rules: speed cap 14 m/s, steering 0.5 (rate 0.8/s), throttle 0.6.
-- Sections below that call the gate "not integrated" or the dry-run sink the only destination describe the state before this integration; the sink remains and records what was encoded.
+- Sections below that call the gate "not integrated" or the non-transmitting sink (`DryRunSink` in the code) the only destination describe the state before this integration; the sink remains and records what was encoded.
 
 ## Data flow
 
@@ -19,7 +19,7 @@ telemetry plugin --pipe--> telemetry engine (one pipe server)
                               '------> control runtime (every frame)
                                          freshness monitor -> supervisor
                                          request source -> generator (limits, rate limit)
-                                         encoder (protocol v2) -> dry-run sink (discards)
+                                         encoder (protocol v2) -> core sink (discards; the gate writes)
                                          bounded log, status -> UI
 ```
 
@@ -91,7 +91,7 @@ Supervisor states: **Disabled** (initial), **Armed**, **Active** (the only state
 
 ## Operator commands and status
 
-The dashboard's **Control** section shows the supervisor state, the operating mode (Dry Run), vehicle connection, telemetry freshness, vehicle epoch, the last safety event, the last tick and its timing, the watchdog, the last tick's output, and recent decisions. For an output it distinguishes three stages: **Generated** (built from a request), **Encoded** (bytes produced) and **Not transmitted (Dry Run)**. Nothing in the UI or the backend can report a message as delivered. The loop silence, whether the loop counts as stalled, a pending watchdog trip and the watchdog's own silence are measured when the status is read, independently of the loop; while the loop is stalled, the supervisor state is shown only as the last known one and Arm and Activate are not offered.
+The dashboard's **Control** section shows the supervisor state, whether live output is on, vehicle connection, telemetry freshness, vehicle epoch, the last safety event, the last tick and its timing, the watchdog, the last tick's output, and recent decisions. For an output it distinguishes two stages: **Generated** (built from a request), **Encoded** (bytes produced). Nothing in the UI or the backend can report a message as delivered. The loop silence, whether the loop counts as stalled, a pending watchdog trip and the watchdog's own silence are measured when the status is read, independently of the loop; while the loop is stalled, the supervisor state is shown only as the last known one and Arm and Activate are not offered.
 
 | Tauri command                                                              | Purpose                                                                                         |
 | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -129,8 +129,8 @@ Levels of evidence, from weakest to strongest.
 
 **2. Verified in the running desktop application** (Windows 11, display scaling 150 %, no game running):
 
-- The control runtime starts with the application and reports Disabled, Dry Run and no vehicle data.
-- The Control section renders at 1280×900, 900×800 and 380×800 (logical pixels): Disarm stays first and fully visible, the buttons wrap at narrow widths, the Dry Run badge and the not-transmitted note are visible.
+- The control runtime starts with the application and reports Disabled, live output off and no vehicle data.
+- The Control section renders at 1280×900, 900×800 and 380×800 (logical pixels): Disarm stays first and fully visible, the buttons wrap at narrow widths, the live-output badge and note are visible.
 - Arm through the real IPC path was refused by the supervisor ("telemetry not ready") and both refusals appeared in the recent decisions with their age.
 - Closing the window ran the orderly control shutdown; the application exited in under one second without any shutdown warning.
 - Tick timing on the same machine, with no game running: see [timing.md](timing.md).
@@ -148,5 +148,5 @@ On Windows, test executables need the same application manifest as the app (Comm
 - **Manual override is not verified during a live drive.** See [Phase 8, WP2](phase-8-plan.md#wp2-live-safety-checks).
 - **Thresholds are not calibrated against live gameplay.** The 150 ms age limit, 50 ms settling, 40 ms period and 100 ms watchdog timeout come from documented frame rates and protocol limits, not from measurements in a game. The 50 ms latency backlog limits were checked against 75,609 recorded ATS frames at 16–24 FPS (largest transport 31.7 ms, largest age at receive 39.5 ms); recordings above 30 FPS do not exist yet.
 - **Tick timing with a game running is not measured.** The sender now runs on a dedicated thread with a precise timer at elevated thread priority. On a quiet desktop and under full CPU load no tick interval exceeded 50 ms (maximum 45.3 ms idle, 40.4 ms under load; see [timing.md](timing.md)). Before that, tokio's timer produced intervals up to 55.3 ms. It is not yet measured with ATS or ETS2 running, and the 10 ms "late" threshold is not recalibrated.
-- **No single-instance protection across processes.** A second application instance cannot open the telemetry pipe, but its own dry-run control runtime still starts.
+- **No single-instance protection across processes.** A second application instance cannot open the telemetry pipe, but its own control runtime still starts, with live output off.
 - **Control section size.** In the desktop window at 1280×900 the section takes most of the first screen and pushes the overview cards below the fold; the status rows could be laid out more compactly.

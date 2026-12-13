@@ -64,7 +64,7 @@ describe('control section', () => {
     ).toBeInTheDocument()
     expect(disarm()).toBeEnabled()
     for (const name of ['Arm', 'Activate', 'Reset Fault']) expect(button(name)).toBeDisabled()
-    expect(section().getByText('Dry Run')).toBeInTheDocument()
+    expect(section().getByText('Live output off')).toBeInTheDocument()
   })
 
   it('shows state, mode, connection, freshness, epoch, tick and watchdog', async () => {
@@ -72,7 +72,7 @@ describe('control section', () => {
     await fake.push(controlStatus())
     const s = section()
     expect(s.getByLabelText('Supervisor state')).toHaveTextContent('Disabled')
-    expect(s.getByText('Dry Run')).toBeInTheDocument()
+    expect(s.getByText('Live output off')).toBeInTheDocument()
     expect(s.getByText('ETS2 connected')).toBeInTheDocument()
     expect(s.getByText('Fresh · 12 ms old')).toBeInTheDocument()
     const epochRow = s.getByText('Vehicle epoch').closest('li')!
@@ -80,7 +80,7 @@ describe('control section', () => {
     expect(s.getByText('#250 · On time · 0.4 ms late')).toBeInTheDocument()
     expect(s.getByText('OK · loop updated 12 ms ago')).toBeInTheDocument()
     expect(s.getByText('Nothing (not active)')).toBeInTheDocument()
-    expect(s.getByText(/Nothing is transmitted to the game/)).toBeInTheDocument()
+    expect(s.getByText(/Live output is off: nothing reaches the game/)).toBeInTheDocument()
   })
 
   it('enables only the commands that fit the state; the backend still decides', async () => {
@@ -205,22 +205,15 @@ describe('control section', () => {
     expect(before).toBeEnabled()
   })
 
-  it('distinguishes generated, encoded and not transmitted, and never claims delivery', async () => {
+  it('distinguishes generated and encoded, and never claims delivery', async () => {
     const fake = setup()
     await fake.push(active())
     const s = section()
     expect(s.getByText('Command')).toBeInTheDocument()
     expect(s.getByText('Generated')).toBeInTheDocument()
     expect(s.getByText('Encoded')).toBeInTheDocument()
-    expect(s.getByText('Not transmitted (Dry Run)')).toBeInTheDocument()
     const text = screen.getByRole('region', { name: 'Control' }).textContent ?? ''
-    expect(text).not.toMatch(/deliver|sent to the game/i)
-    // Every mention of transmission is negated.
-    const mentions = text.match(/\w*\s*\w+\s+transmitted/gi) ?? []
-    expect(mentions.length).toBeGreaterThanOrEqual(2)
-    for (const mention of mentions) {
-      expect(mention).toMatch(/not transmitted|nothing is transmitted/i)
-    }
+    expect(text).not.toMatch(/deliver|transmitted|sent to the game/i)
   })
 
   it('shows a disarm message as encoded but not generated', async () => {
@@ -242,7 +235,6 @@ describe('control section', () => {
     expect(s.getByText('Disarm message')).toBeInTheDocument()
     expect(s.getByText('Not generated')).toBeInTheDocument()
     expect(s.getByText('Encoded')).toBeInTheDocument()
-    expect(s.getByText('Not transmitted (Dry Run)')).toBeInTheDocument()
   })
 
   it('shows why output was withheld', async () => {
@@ -261,7 +253,7 @@ describe('control section', () => {
       }),
     )
     expect(section().getByText('Withheld: invalid controller value')).toBeInTheDocument()
-    expect(section().queryByText('Not transmitted (Dry Run)')).not.toBeInTheDocument()
+    expect(section().queryByText('Encoded')).not.toBeInTheDocument()
   })
 
   it('shows the last safety event, the fault freshness and recent decisions', async () => {

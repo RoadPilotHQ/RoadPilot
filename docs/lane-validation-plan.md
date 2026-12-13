@@ -437,7 +437,7 @@ For every drive; `C1` is written out here. Recordings, videos, hashes and timing
 - [ ] ATS version noted; map mods off. Map package of schema 1.2 built from this version, content id noted; no game update afterwards.
 - [ ] RoadPilot built from a noted commit. `ROADPILOT_TELEMETRY_RECORD` is not set permanently.
 - [ ] Game plugin folder: the RoadPilot telemetry plugin is present; the RoadPilot input plugin (RoadPilot-SDK) is absent. Any controller or input plugin of other software is noted and removed or its application kept closed. RoadPilot cannot tell whether other software sends input.
-- [ ] No live output exists in the noted commit: [control.md](control.md) describes dry run as the only mode, with no pipe port and no setting that enables transmission.
+- [ ] Live output is off at every start of RoadPilot ([control.md](control.md)) and stays off: it is not enabled at any point of the session.
 - [ ] Stage F (real steering) is still locked. This is an approval gate of the project, not a setting that a tool can show; confirm that no approval has been given.
 - [ ] Recorder (OBS): constant 60 fps, MKV, game picture only, no microphone, destination folder noted, enough free disk space (check the size with a one-minute trial).
 - [ ] SHA-256 of the labelling instructions and scripts noted, as they are not versioned here.
@@ -449,7 +449,7 @@ For every drive; `C1` is written out here. Recordings, videos, hashes and timing
 - [ ] In a new PowerShell, from the repository: `$env:ROADPILOT_TELEMETRY_RECORD = "<folder>\C1.jsonl"; .\src-tauri\target\release\roadpilot.exe`. The file must be new: an existing file is not overwritten and nothing is recorded.
 - [ ] **Before starting ATS:** `C1.jsonl` exists and is not empty. If it is missing or empty, stop the session: do not start ATS, do not drive, and stop the video.
 - [ ] Start ATS; RoadPilot shows live telemetry, and `C1.jsonl` grows once the game runs.
-- [ ] Control section, before driving: **Dry Run**, supervisor state **Disabled**. Do not press Arm or Activate. If it shows anything else, stop the session.
+- [ ] Control section, before driving: **Live output off**, supervisor state **Disabled**. Do not press Arm or Activate. If it shows anything else, stop the session.
 - [ ] Game: chase camera, route advisor and GPS map hidden, stable frame rate of at least 30 fps. For P2 this is [measured](#frame-rate).
 - [ ] Standing: two [pause markers](#markers). No other pause before they are done.
 - [ ] Drive by the [test-drive checklist](#test-drive-checklist-while-driving).

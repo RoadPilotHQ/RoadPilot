@@ -5,7 +5,6 @@ import { ControlPreview } from '../driving/ControlPreview'
 import { SimulationCard } from '../driving/SimulationCard'
 import { VehicleProfileCard } from '../driving/VehicleProfileCard'
 import { OverviewCards } from '../dashboard/OverviewCards'
-import { ValidationCard } from '../validation/ValidationCard'
 import { AutonomyCard } from '../autonomy/AutonomyCard'
 import { TruckView } from '../vehicle/TruckView'
 import { DataSourceBanner } from './pages'
@@ -21,7 +20,6 @@ export function DrivingPage() {
       <div className="driving-layout">
         <div className="driving-main">
           <NavigationArea />
-          <ValidationCard />
         </div>
         <div className="driving-side">
           <AutonomyCard />

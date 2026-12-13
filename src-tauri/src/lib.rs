@@ -9,7 +9,6 @@ mod map;
 mod navigation;
 mod platform;
 mod telemetry;
-mod validation_export;
 
 use control_app::{ABORT_GRACE, ControlSlot, SHUTDOWN_GRACE, STATUS_EVENT, ShutdownOutcome};
 use diagnostics::recorder::{FINISH_TIMEOUT, Recorder};
@@ -68,7 +67,6 @@ fn register_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         navigation::nav_route,
         map::map_status,
         map::map_tile,
-        validation_export::save_validation_report,
         driving_app::driving_status,
         driving_app::driving_configure,
         driving_app::driving_set_route,
@@ -107,7 +105,7 @@ pub fn run() {
                 feed.clone(),
             ));
 
-            // The dry-run control runtime. If it cannot start, the application still runs and
+            // The control runtime. If it cannot start, the application still runs and
             // reports control as unavailable; nothing is ever encoded in that case.
             let driving = Driving::default();
             if let Err(error) = driving.steering.clone().spawn() {
@@ -397,18 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn the_report_command_is_registered_and_refuses_a_path() {
-        let (app, webview) = app();
-        let refused = invoke(
-            &webview,
-            "save_validation_report",
-            json!({ "name": "../outside.json", "contents": "x" }),
-        );
-        assert_eq!(refused, Err(json!("invalid report file name")));
-        shutdown(&app);
-    }
-
-    #[test]
     fn no_command_exists_to_enable_transmission_or_change_the_mode() {
         let (app, webview) = app();
         for cmd in [
@@ -427,11 +413,11 @@ mod tests {
     }
 
     #[test]
-    fn the_status_command_reports_a_disarmed_dry_run_runtime() {
+    fn the_status_command_reports_a_disarmed_runtime_with_output_off() {
         let (app, webview) = app();
         let status = invoke(&webview, "control_status", json!({})).unwrap();
         assert_eq!(status["runtime"], "running");
-        assert_eq!(status["mode"], "dryRun");
+        assert_eq!(status["mode"], "off");
         assert_eq!(status["state"], "disabled");
         assert_eq!(status["permitsOutput"], false);
         assert_eq!(status["telemetry"]["freshness"], "noFrame");

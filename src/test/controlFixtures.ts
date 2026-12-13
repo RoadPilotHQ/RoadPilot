@@ -38,11 +38,11 @@ export function histogram(centerMs: number): TimingHistogram {
   }
 }
 
-/** A running, disabled, dry-run status with fresh ETS2 telemetry. */
+/** A running, disabled status with live output off, with fresh ETS2 telemetry. */
 export function controlStatus(overrides: Partial<ControlStatus> = {}): ControlStatus {
   return {
     runtime: 'running',
-    mode: 'dryRun',
+    mode: 'off',
     state: 'disabled',
     permitsOutput: false,
     nowMs: 10_000,

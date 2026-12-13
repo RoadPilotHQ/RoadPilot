@@ -12,7 +12,6 @@ import { EmergencyStopNotice } from '@/ui/emergency/EmergencyStopNotice'
 import { MapProvider } from '@/state/MapProvider'
 import { NavigationProvider } from '@/state/NavigationProvider'
 import { TestLapProvider } from '@/state/TestLapProvider'
-import { ValidationProvider } from '@/state/ValidationProvider'
 import { VehicleProvider } from '@/state/VehicleProvider'
 import { TopNav, type PageId } from '@/ui/components/TopNav'
 import { AboutPage } from '@/ui/pages/AboutPage'
@@ -24,7 +23,6 @@ import type { DashboardSource } from '@/backend/dashboardSource'
 import type { ControlSource } from '@/backend/controlSource'
 import type { MapSource } from '@/backend/mapSource'
 import type { NavigationSource } from '@/backend/navigationSource'
-import type { ReportExporter } from '@/backend/reportExporter'
 
 function Shell() {
   const [page, setPage] = useState<PageId>('dashboard')
@@ -59,7 +57,6 @@ export function App({
   controlSource,
   mapSource,
   navigationSource,
-  reportExporter,
   drivingBridge,
   shortcutBridge,
 }: {
@@ -67,7 +64,6 @@ export function App({
   controlSource?: ControlSource
   mapSource?: MapSource
   navigationSource?: NavigationSource
-  reportExporter?: ReportExporter
   drivingBridge?: DrivingBridge
   shortcutBridge?: ShortcutBridge
 }) {
@@ -79,13 +75,11 @@ export function App({
             <MapProvider source={mapSource}>
               <NavigationProvider source={navigationSource}>
                 <VehicleProvider>
-                  <ValidationProvider exporter={reportExporter}>
-                    <TestLapProvider>
-                      <DrivingProvider bridge={drivingBridge}>
-                        <Shell />
-                      </DrivingProvider>
-                    </TestLapProvider>
-                  </ValidationProvider>
+                  <TestLapProvider>
+                    <DrivingProvider bridge={drivingBridge}>
+                      <Shell />
+                    </DrivingProvider>
+                  </TestLapProvider>
                 </VehicleProvider>
               </NavigationProvider>
             </MapProvider>

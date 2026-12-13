@@ -15,7 +15,7 @@ Traffic lights, signs, other vehicles, obstacles, planned map routes, junctions,
 - No safety check, limit or live-output rule is loosened.
 - The controller is changed only for a concrete finding from a recording or a reported, reproducible behaviour. Then: a failing simulation test first, one change at a time, all tests, the same live test again.
 - Simulation results and ATS results are written down separately. Only ATS results go into [live-tests.md](live-tests.md).
-- Live tests: empty track, hands on the keyboard, a dry run after every build change.
+- Live tests: empty track, hands on the keyboard; after every build change, start with a short low-speed run.
 - A run that ends unexpectedly stops the series until the reason is understood.
 
 ## What already exists
@@ -96,7 +96,7 @@ Look for pedal steps, throttle and brake alternating, and jumps around gear chan
 
 ### WP8 Speed steps
 
-After the findings at 10 km/h are settled: 15, 20 and 30 km/h, each three laps, and one dry run before the first. Curve slowdown starts to matter only at the higher steps; it has not been seen in the game. Stop at the first step that fails the acceptance values.
+After the findings at 10 km/h are settled: 15, 20 and 30 km/h, each three laps. Curve slowdown starts to matter only at the higher steps; it has not been seen in the game. Stop at the first step that fails the acceptance values.
 
 ### WP9 Close
 

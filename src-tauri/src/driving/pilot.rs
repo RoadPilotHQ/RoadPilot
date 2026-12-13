@@ -195,11 +195,13 @@ pub enum Stop {
     NotAtLapStart,
     /// Only refuses a start: an emergency stop was a moment ago.
     JustStopped,
-    /// Only refuses a live start: a signal its checks compare with is missing.
+    /// Only refuses a start: live output has not been enabled.
+    LiveOutputOff,
+    /// Only refuses a start: a signal its checks compare with is missing.
     SignalsMissing,
-    /// Only refuses a live start: not every steering input has been seen with the game in front.
+    /// Only refuses a start: not every steering input has been seen with the game in front.
     TakeoverNotReady,
-    /// Only refuses a live start: a steering key or stick is still held.
+    /// Only refuses a start: a steering key or stick is still held.
     SteeringHeld,
 }
 
@@ -417,9 +419,6 @@ impl Path {
 
 #[derive(Debug, Default)]
 pub struct Pilot {
-    /// Set while nothing is sent to the game: the player drives, so the checks that compare
-    /// the truck with our commands are meaningless.
-    pub observe_only: bool,
     settings: Settings,
     path: Option<Path>,
     along: Option<f32>,
@@ -582,9 +581,8 @@ impl Pilot {
         self.recent_throttle = self
             .throttle
             .max(self.recent_throttle - THROTTLE_MEMORY_PER_S * DT);
-        let observe_only = self.observe_only;
         let held = |seconds: &mut f32, pedal: Option<f32>, ours: f32| {
-            let above = !observe_only && pedal.is_some_and(|p| p > ours + OVERRIDE_PEDAL);
+            let above = pedal.is_some_and(|p| p > ours + OVERRIDE_PEDAL);
             *seconds = if above { *seconds + DT } else { 0.0 };
             *seconds >= OVERRIDE_S
         };
@@ -674,8 +672,7 @@ impl Pilot {
         }
         self.path = path;
 
-        // Not judged in a dry run: there nothing is sent that could move the truck.
-        if !self.observe_only && self.stop.is_none() && target > 0.1 && speed < NOT_MOVING_MPS {
+        if self.stop.is_none() && target > 0.1 && speed < NOT_MOVING_MPS {
             self.not_moving_s += DT;
             if self.not_moving_s >= NOT_MOVING_S {
                 self.request_stop(Stop::NotMoving);
@@ -820,7 +817,7 @@ impl Pilot {
     fn lateral(&mut self, target: f32, speed: f32, wheel_deg: Option<f32>) -> f32 {
         // Does the truck do what we command? Only judged while moving.
         match wheel_deg {
-            Some(w) if !self.observe_only && speed > 1.0 && self.steering.abs() > 0.08 => {
+            Some(w) if speed > 1.0 && self.steering.abs() > 0.08 => {
                 if w * self.steering < 0.0 && w.abs() > 2.0 {
                     self.reversed_s += DT;
                 } else {
@@ -1307,13 +1304,21 @@ mod tests {
             .fold(0.0, f32::max)
     }
 
+    /// One step of a test that is about the pedal alone, without the not-moving check ending
+    /// the drive.
+    fn step_unjudged(p: &mut Pilot, o: &Observation) -> ControlRequest {
+        p.not_moving_s = 0.0;
+        p.step(o)
+    }
+
     #[test]
     fn starting_from_standstill_raises_the_throttle_gently() {
         let mut p = straight(15.0);
-        // A truck that never moves, as in a dry run with the truck standing.
-        p.observe_only = true;
+        // A truck that never moves.
         let o = Observation::default();
-        let trace: Vec<f32> = (0..1500).map(|_| p.step(&o).throttle).collect();
+        let trace: Vec<f32> = (0..1500)
+            .map(|_| step_unjudged(&mut p, &o).throttle)
+            .collect();
         assert!(
             trace[0] > 0.0 && trace[0] <= THROTTLE_RISE_PER_S * DT + 1e-6,
             "{}",
@@ -1388,9 +1393,10 @@ mod tests {
         p.set_settings(s);
         assert_eq!(settings(&p), (MIN_MAX_ACCEL, MIN_THROTTLE_LIMIT));
 
-        p.observe_only = true;
         let o = Observation::default();
-        let highest = (0..1500).map(|_| p.step(&o).throttle).fold(0.0, f32::max);
+        let highest = (0..1500)
+            .map(|_| step_unjudged(&mut p, &o).throttle)
+            .fold(0.0, f32::max);
         assert_eq!(highest, MIN_THROTTLE_LIMIT);
 
         // A lower acceleration limit takes longer to the same speed.
@@ -1517,14 +1523,6 @@ mod tests {
         assert_eq!(p.telemetry().stop, Some(Stop::NotMoving));
         assert_eq!(r.throttle, 0.0);
         assert!(p.wants_disarm());
-
-        // A dry run sends nothing, so it is not judged.
-        let mut p = straight(15.0);
-        p.observe_only = true;
-        for _ in 0..1000 {
-            p.step(&o);
-        }
-        assert_eq!(p.telemetry().stop, None);
     }
 
     #[test]

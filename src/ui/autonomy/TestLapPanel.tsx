@@ -66,7 +66,7 @@ function SavedLap({ lap }: { lap: StoredLap }) {
         })}
       </p>
       <Figures lap={lap} />
-      <label className="validation-confirm">
+      <label className="confirm-check">
         <input
           type="checkbox"
           checked={chosen}

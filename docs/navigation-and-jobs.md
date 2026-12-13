@@ -1,6 +1,6 @@
 # Current job, route information and navigation area
 
-Phase 2, steps 2.1–2.3. These dashboard sections are a **display only**: they read the existing telemetry path ([telemetry.md](telemetry.md)), add no control path and send nothing to the game. Control stays in dry run with the supervisor disabled ([control.md](control.md)).
+Phase 2, steps 2.1–2.3. These dashboard sections are a **display only**: they read the existing telemetry path ([telemetry.md](telemetry.md)), add no control path and send nothing to the game. The supervisor stays disabled ([control.md](control.md)).
 
 > **Status:** implemented and covered by automated tests with synthetic data. **Not verified in a running game.** No map data is used: RoadPilot-Map, map packages, road rendering, calculated routes, destination markers, turn-by-turn directions and map matching are not part of these steps.
 

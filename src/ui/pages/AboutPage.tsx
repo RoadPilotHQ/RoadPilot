@@ -2,7 +2,7 @@ import { Card } from '../components/controls'
 import { useVehicleFormat } from '../vehicle/format'
 import type { TranslationKey } from '@/i18n'
 
-type Level = 'implemented' | 'partial' | 'dryRun' | 'planned'
+type Level = 'implemented' | 'partial' | 'planned'
 
 /** What each part of the application really is, as documented in the repository. */
 const FEATURES: readonly { key: string; level: Level }[] = [
@@ -13,7 +13,6 @@ const FEATURES: readonly { key: string; level: Level }[] = [
   { key: 'controllers', level: 'partial' },
   { key: 'vehicle', level: 'implemented' },
   { key: 'stream', level: 'partial' },
-  { key: 'validation', level: 'partial' },
   { key: 'autonomy', level: 'partial' },
   { key: 'control', level: 'partial' },
   { key: 'assist', level: 'planned' },

@@ -1,4 +1,4 @@
-//! Application integration of the dry-run control runtime: lifecycle and Tauri commands.
+//! Application integration of the control runtime: lifecycle and Tauri commands.
 //!
 //! [`ControlSlot`] owns at most one control runtime. It starts it with the application, serves
 //! the operator commands and status to the UI, and shuts it down at exit:
@@ -9,7 +9,7 @@
 //! 3. the outcome says truthfully whether the log shows a disarm after the last command.
 //!
 //! The UI is never the safety authority. The commands here only queue requests for the control
-//! task; the supervisor decides. Output is a dry run unless live output was selected for
+//! task; the supervisor decides. Nothing is sent unless live output was selected for
 //! autonomous driving (`driving_app`); no control command changes that.
 
 use crate::control::command::ControlLimits;
@@ -122,7 +122,7 @@ pub const SPEED_CAP_MPS: f32 = 14.0;
 /// Holds the application's single control runtime.
 pub struct ControlSlot {
     inner: Mutex<Slot>,
-    /// Dry run unless selected otherwise while the application runs.
+    /// Off unless selected while the application runs.
     output: Arc<OutputSwitch>,
 }
 
@@ -176,7 +176,7 @@ impl ControlSlot {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Starts the dry-run control runtime on the application's async runtime. Refuses a
+    /// Starts the control runtime on the application's async runtime. Refuses a
     /// second start: there is only ever one runtime per slot.
     /// Without an observer; the application uses [`ControlSlot::start_observed`].
     #[cfg(test)]
@@ -718,7 +718,7 @@ mod tests {
         let s = slot.status();
         assert_eq!(s.runtime, RuntimeCode::Unavailable);
         assert_eq!(s.state, StateCode::Disabled);
-        assert_eq!(s.mode, ModeCode::DryRun);
+        assert_eq!(s.mode, ModeCode::Off);
         let reply = run(&slot, Command::Disarm);
         assert_eq!(reply.outcome, OutcomeCode::Unavailable);
         assert_eq!(slot.log(10), Vec::new());
@@ -746,7 +746,7 @@ mod tests {
     }
 
     #[test]
-    fn the_runtime_starts_disabled_in_dry_run_and_reads_telemetry() {
+    fn the_runtime_starts_disabled_with_output_off_and_reads_telemetry() {
         let rig = Rig::start();
         let s = rig.slot.status();
         assert_eq!(s.runtime, RuntimeCode::Running);
@@ -754,7 +754,7 @@ mod tests {
         // elevated thread priority where the platform supports it.
         assert_eq!(s.timing.timer, status::TimerCode::Precise);
         assert_eq!(s.timing.elevated_priority, cfg!(windows));
-        assert_eq!(s.mode, ModeCode::DryRun);
+        assert_eq!(s.mode, ModeCode::Off);
         assert_eq!(s.state, StateCode::Disabled);
         assert!(!s.permits_output);
         assert!(s.telemetry.feed_connected);
@@ -1047,7 +1047,7 @@ mod tests {
         assert!(!json.to_lowercase().contains("delivered"));
         let status = serde_json::to_string(&rig.slot.status()).unwrap();
         assert!(!status.to_lowercase().contains("delivered"));
-        assert!(status.contains("\"mode\":\"dryRun\""));
+        assert!(status.contains("\"mode\":\"off\""));
     }
 
     #[test]
@@ -1065,12 +1065,7 @@ mod tests {
         std::thread::sleep(ms(1_100));
         let count = seen.lock().unwrap().len();
         assert!((3..=8).contains(&count), "about 5 per second, got {count}");
-        assert!(
-            seen.lock()
-                .unwrap()
-                .iter()
-                .all(|s| s.mode == ModeCode::DryRun)
-        );
+        assert!(seen.lock().unwrap().iter().all(|s| s.mode == ModeCode::Off));
         slot.shutdown(SHUTDOWN_GRACE, ABORT_GRACE);
         wait_until("the final status", ms(2_000), || {
             seen.lock()
@@ -1285,7 +1280,7 @@ mod tests {
     // ---- real-time timing measurements (Windows acceptance tests, ignored by default) ----
     //
     // These run the production slot and runtime on the real clock, with telemetry arriving at
-    // 60 Hz and the supervisor Active in dry run, so every tick generates and encodes a
+    // 60 Hz and the supervisor Active without live output, so every tick generates and encodes a
     // command. They are ignored in normal runs because their result depends on the machine and
     // its load. Run them with a release build:
     //
@@ -1401,7 +1396,7 @@ mod tests {
         );
     }
 
-    // ---- dry run ----
+    // ---- no transmission ----
 
     #[test]
     fn no_command_selects_a_mode_or_enables_transmission() {
