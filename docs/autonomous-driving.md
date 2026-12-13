@@ -2,7 +2,7 @@
 
 RoadPilot can steer, accelerate and brake a truck along a planned route through the RoadPilot Input plugin ([RoadPilot-SDK](https://github.com/RoadPilotHQ/RoadPilot-SDK)).
 
-**Status: the three input axes are verified one at a time in ATS with the truck standing (2026-12-12). Autonomous driving itself is tested in simulation only and has never driven a truck.** Do not expect it to work on the first attempt: several axes at once, the pedal response while driving and the map alignment are unverified in a game.
+**Status: one autonomous lap has been driven in ATS (2026-12-13, saved test-track lap, 10 km/h, verified by the user; [live-tests.md](live-tests.md)).** It is a single lap without measurements. Planned map routes, higher speeds and the takeover functions during a live drive are tested in simulation only or not reported as tested. Next: [Phase 8](phase-8-plan.md).
 
 Single player only. Multiplayer mods generally forbid autopilots.
 
@@ -233,6 +233,8 @@ Run them in order and stop at the first failure. Record each with the [ATS valid
 | 3 Straight road    | Empty straight road, 15 km/h      | Smooth start, speed within ±3 km/h, no weaving, _Stop_, _Emergency stop_ and braking take over | Not run                |
 | 4 Curves           | Gentle, then tighter              | Slows before the curve, stays in the lane, no oscillation                                      | Not run                |
 | 5 Route            | A short route with junctions      | Follows it and stops at the destination                                                        | Not run                |
+
+A closed test-track lap was driven live on 2026-12-13 ([live-tests.md](live-tests.md)). It does not count as level 3 or 4: their criteria (speed band, takeover, curve slowdown) were not measured or tested.
 
 Before level 3, do a dry run on the same road: the panel then shows what would be commanded while you drive.
 

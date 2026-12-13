@@ -5,7 +5,7 @@ This page describes the supervised control pipeline built in Phase 4.4 and its r
 ## Current status
 
 - **Dry run unless live output is selected.** Every application start is a dry run. When the user selects live output on the Driving page, the output gate (now integrated) writes the commands to the input plugin's pipe (`roadpilot-input-v1`) through `control/gate/live.rs`, the only code that can.
-- **Nothing has been verified in gameplay.** Only the schema 1 telemetry plugin (speed, RPM, gear) has been live-tested, in ATS. All control behaviour is verified by automated tests with simulated frames.
+- **Little has been verified in gameplay.** One autonomous test-track lap has been driven in ATS ([live-tests.md](live-tests.md)). The individual rules on this page are verified by automated tests with simulated frames.
 - **The input plugin has not been tested in-game.** Whether ATS or ETS2 accept its axes, the steering sign and range, and the interaction with manual controls are unverified.
 - **The application's envelope** is wider than the pipeline defaults listed under Safety rules: speed cap 14 m/s, steering 0.5 (rate 0.8/s), throttle 0.6.
 - Sections below that call the gate "not integrated" or the dry-run sink the only destination describe the state before this integration; the sink remains and records what was encoded.
@@ -114,7 +114,7 @@ For test drives, the optional diagnostic recorder writes every log record, and e
 
 ## Verification status
 
-Four levels, from weakest to strongest evidence. Nothing in the control pipeline has reached the last one.
+Levels of evidence, from weakest to strongest.
 
 **1. Implemented and covered by automated tests** (`cargo test` in `src-tauri`, `npm run check`):
 
@@ -135,19 +135,18 @@ Four levels, from weakest to strongest evidence. Nothing in the control pipeline
 - Closing the window ran the orderly control shutdown; the application exited in under one second without any shutdown warning.
 - Tick timing on the same machine, with no game running: see [timing.md](timing.md).
 
-**3. Verified in ATS or ETS2 gameplay:** nothing in the control pipeline. Only the schema 1 telemetry plugin (speed, RPM, gear) was live-tested, in ATS.
+**3. Verified in ATS gameplay:** the path from controller to truck worked for one autonomous lap ([live-tests.md](live-tests.md)). The safety rules, faults and takeover were not exercised or not reported in that test. Nothing is verified in ETS2.
 
-**4. Not implemented:** integration of the output gate into the control core, a pipe port, live transmission to the input plugin, any steering or speed controller, autonomous driving, single-instance protection across application processes.
+**Not implemented:** single-instance protection across application processes.
 
 On Windows, test executables need the same application manifest as the app (Common Controls v6). `src-tauri/build.rs` therefore embeds `windows-app-manifest.xml`, an unchanged copy of tauri-build's default, through the linker for every artifact; the application's embedded manifest is identical to before.
 
 ## Outstanding risks
 
-- **Schema 2 live telemetry is not verified in gameplay.** Freshness, epochs and settling are tested against the plugin's documented behaviour only.
-- **The input plugin is not verified in-game.** Axis binding, steering sign and range, and the effect of the plugin's own limits are unknown.
-- **Manual override is not verified.** How the game combines a bound RoadPilot axis with the player's wheel or keyboard is unknown; until it is, the only reliable override is to disarm, unbind the axis or remove the plugin.
+- **Schema 2 live telemetry is verified only by use.** It carried one live lap; freshness, epochs and settling were not checked against it there.
+- **The input plugin is verified only in part.** Axes one at a time with a standing truck, and one lap together; its own limits and timeout are not tested in-game.
+- **Manual override is not verified during a live drive.** See [Phase 8, WP2](phase-8-plan.md#wp2-live-safety-checks).
 - **Thresholds are not calibrated against live gameplay.** The 150 ms age limit, 50 ms settling, 40 ms period and 100 ms watchdog timeout come from documented frame rates and protocol limits, not from measurements in a game. The 50 ms latency backlog limits were checked against 75,609 recorded ATS frames at 16–24 FPS (largest transport 31.7 ms, largest age at receive 39.5 ms); recordings above 30 FPS do not exist yet.
 - **Tick timing with a game running is not measured.** The sender now runs on a dedicated thread with a precise timer at elevated thread priority. On a quiet desktop and under full CPU load no tick interval exceeded 50 ms (maximum 45.3 ms idle, 40.4 ms under load; see [timing.md](timing.md)). Before that, tokio's timer produced intervals up to 55.3 ms. It is not yet measured with ATS or ETS2 running, and the 10 ms "late" threshold is not recalibrated.
 - **No single-instance protection across processes.** A second application instance cannot open the telemetry pipe, but its own dry-run control runtime still starts.
 - **Control section size.** In the desktop window at 1280×900 the section takes most of the first screen and pushes the overview cards below the fold; the status rows could be laid out more compactly.
-- **No autonomous steering or speed controller exists.** The request source is neutral.
