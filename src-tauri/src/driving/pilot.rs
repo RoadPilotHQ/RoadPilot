@@ -11,24 +11,17 @@
 
 use super::route_analysis::RouteAnalysis;
 use super::speed_plan;
+use super::vehicle_model::{MAX_WHEEL_DEG, STEERING_LIMIT, VehicleModel};
 use crate::control::command::ControlRequest;
 use serde::Serialize;
 
 /// The fixed control period the controller is stepped with (the sender period).
 pub const DT: f32 = 0.04;
 
-/// Road wheel angle at full steering input (degrees), measured in ATS (docs/phase-9.md). The
-/// measured wheel angle closes the loop around it.
-const MAX_WHEEL_DEG: f32 = 40.0;
-/// Wheelbase used by pure pursuit when the truck does not report a plausible one.
-const WHEELBASE_M: f32 = 4.0;
-const WHEELBASE_RANGE_M: std::ops::RangeInclusive<f32> = 2.5..=9.0;
 /// The correction of the steering input from the measured wheel angle: how fast it grows per
 /// input of difference (1/s), and how large it can get.
 const TRIM_GAIN: f32 = 0.6;
 const TRIM_MAX: f32 = 0.1;
-/// The pipeline's steering limit: beyond it the correction cannot act and does not grow.
-const TRIM_HOLD_ABOVE: f32 = 0.5;
 const MIN_LOOKAHEAD_M: f32 = 7.0;
 const LOOKAHEAD_S: f32 = 1.1;
 /// Deceleration the planning of the route's end counts on, and the least that takes off
@@ -59,8 +52,6 @@ const MAX_PLANNED_BRAKE: f32 = 0.6;
 /// deceleration, and ends again below the second value.
 const ARRIVE_DECEL: f32 = 0.5;
 const ARRIVE_RELEASE_DECEL: f32 = 0.15;
-/// How late the brakes answer: the truck travels this long before they act (s).
-const BRAKE_DELAY_S: f32 = 0.4;
 
 /// The player's pedal this far above the controller's, for this long, takes control away.
 const OVERRIDE_PEDAL: f32 = 0.25;
@@ -692,15 +683,14 @@ impl Pilot {
                 let h = o.heading_deg.to_radians();
                 let left = -dx * h.cos() + dz * h.sin();
                 let distance_sq = (dx * dx + dz * dz).max(1.0);
-                let wheelbase = o
-                    .wheelbase_m
-                    .filter(|w| WHEELBASE_RANGE_M.contains(w))
-                    .unwrap_or(WHEELBASE_M);
-                let wheel = (2.0 * wheelbase * left / distance_sq).atan().to_degrees();
+                let truck = VehicleModel::of(o.wheelbase_m);
+                let wheel = (2.0 * truck.wheelbase_m * left / distance_sq)
+                    .atan()
+                    .to_degrees();
                 steering_target = (wheel / MAX_WHEEL_DEG).clamp(-1.0, 1.0);
 
                 // Speed: curves ahead and the end of the route.
-                let plan = speed_plan::plan(path.analysis(), p.along, speed, lane, BRAKE_DELAY_S);
+                let plan = speed_plan::plan(path.analysis(), p.along, speed, lane, &truck);
                 limit = limit.min(plan.limit_mps);
                 curve_decel = plan.decel_mps2;
                 let remaining = (length_m - p.along - STOP_MARGIN_M).max(0.0);
@@ -718,7 +708,7 @@ impl Pilot {
                     phase = Phase::ApproachingStop;
                 }
                 limit = limit.min(end_limit);
-                let room = (remaining - speed * BRAKE_DELAY_S).max(0.5);
+                let room = (remaining - speed * truck.brake_delay_s).max(0.5);
                 arrive_decel = speed * speed / (2.0 * room);
                 if remaining <= 0.5 {
                     target = 0.0;
@@ -976,7 +966,7 @@ impl Pilot {
         if let Some(w) = wheel_deg
             && speed > 1.0
             && self.stop.is_none()
-            && self.steering.abs() < TRIM_HOLD_ABOVE
+            && self.steering.abs() < STEERING_LIMIT
         {
             let short = self.steering - w / MAX_WHEEL_DEG;
             self.trim = (self.trim + TRIM_GAIN * short * DT).clamp(-TRIM_MAX, TRIM_MAX);
@@ -1017,7 +1007,7 @@ mod tests {
                 steering_sign: 1.0,
                 wheel_gain: 1.0,
                 power: 1.0,
-                wheelbase: WHEELBASE_M,
+                wheelbase: VehicleModel::default().wheelbase_m,
                 max_wheel_deg: MAX_WHEEL_DEG,
                 full_brake: 5.0,
             }

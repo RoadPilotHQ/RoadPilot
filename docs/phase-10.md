@@ -49,3 +49,24 @@ The braking needed is handed to the Phase 9 brake controller, which turns it int
 corrects it from the measured deceleration; its cap of 0.6 pedal and the brake slew of 0.8/s are
 unchanged. On a planned route with a lane offset, right-hand curves are judged by the smaller
 radius the truck drives. The planning of the route's end is unchanged.
+
+## Vehicle model and steering
+
+`vehicle_model::VehicleModel` holds what is assumed about the truck.
+
+| Parameter | Source | Without a plausible value |
+| --- | --- | --- |
+| Wheelbase | wheel geometry in telemetry, accepted 2.5–9 m | 4 m |
+| Wheel angle at full input | 40°, measured on one truck in ATS (Peterbilt 389) | fixed |
+| Steering limit | 0.5 of the input, as the command limits allow | fixed |
+| Brake delay | 0.4 s | fixed |
+| Brake effect per pedal | not in telemetry: the Phase 9 first guess, corrected from the measured deceleration | closed loop |
+| Speed | telemetry | no valid telemetry, no driving (unchanged) |
+
+A curve tighter than the truck can steer, `L / tan(40° · 0.5)` (17.3 m for a 6.3 m wheelbase), is
+planned at 2 m/s. A trailer is not modelled; it would enter the model as a longer brake delay
+and a weaker brake.
+
+Pure pursuit, its lookahead and every steering limit are as in Phase 9. Steering and speed are
+coordinated through the plan: the lookahead grows with speed, and the plan keeps the speed in a
+curve low enough that the aim point stays short.

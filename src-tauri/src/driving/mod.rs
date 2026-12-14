@@ -10,6 +10,7 @@ pub mod pilot;
 pub mod route_analysis;
 pub mod speed_plan;
 pub mod takeover;
+pub mod vehicle_model;
 
 use crate::control::command::ControlRequest;
 use crate::control::gate::live::OutputSwitch;
