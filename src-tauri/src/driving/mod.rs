@@ -1239,6 +1239,58 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn a_regular_stop_ends_released_and_nothing_starts_again() {
+        let (mut server, mut rig) = live_on_test_pipe(r"\\.\pipe\roadpilot-test-stop-end");
+        assert!(request_stop(
+            &rig.driving,
+            &rig.core.status(rig.now()),
+            false
+        ));
+        rig.run(600);
+        assert_eq!(rig.core.state(), State::Active, "braking while it moves");
+        assert!(rig.driving.output.is_live());
+
+        // A start during the braking is refused and does not cancel the stop.
+        assert!(!rig.command(Command::Arm));
+        assert!(!rig.command(Command::Activate));
+        rig.run(40);
+        let t = rig.driving.pilot().telemetry();
+        assert_eq!((t.stop, t.throttle), (Some(Stop::Requested), 0.0));
+        assert!(t.brake > 0.3, "{t:?}");
+
+        rig.alter = |f| f.truck.as_mut().unwrap().speed_mps = Some(0.0);
+        rig.run(600);
+        assert_eq!(rig.core.state(), State::Disabled);
+        assert!(!rig.driving.output.is_live());
+        assert_eq!(rig.core.stats().disarms_encoded, 1);
+
+        // The truck rolls again and a route arrives: neither starts anything.
+        let written = rig.driving.output.written();
+        rig.alter = |_| {};
+        rig.driving
+            .pilot()
+            .set_path(pilot::Path::new([[110.0, -50.0], [-300.0, -50.0]]));
+        rig.run(2_000);
+        assert_eq!(rig.core.state(), State::Disabled);
+        assert!(!rig.driving.output.is_live(), "stays off");
+
+        // Without live output the player's own start is refused.
+        assert!(!rig.command(Command::Activate), "not armed");
+        assert!(rig.command(Command::Arm));
+        assert!(!rig.command(Command::Activate));
+        assert_eq!(rig.driving.pilot().refusal, Some(Stop::LiveOutputOff));
+        assert!(rig.command(Command::Disarm));
+
+        // Enabling live output again is not a start.
+        rig.driving.output.set_live(true);
+        rig.run(1_000);
+        assert_eq!(rig.core.state(), State::Disabled);
+        assert_eq!(rig.driving.output.written(), written);
+        assert_released_on_the_wire(&mut server, &mut rig).await;
+        assert_eq!(rig.core.state(), State::Disabled);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn lost_telemetry_releases_on_the_wire_and_nothing_resumes() {
         let (mut server, mut rig) = live_on_test_pipe(r"\\.\pipe\roadpilot-test-stale");
         rig.mute = true;
