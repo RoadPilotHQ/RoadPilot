@@ -201,6 +201,8 @@ Live output is off at every start of the application and after every drive, and 
 
 ## Setup
 
+This describes the generic input plugin, the default. For the semantical plugin, which needs no setup in the game and is not yet verified for driving, see [input/semantic-integration.md](input/semantic-integration.md).
+
 1. Build `roadpilot-input.dll` (RoadPilot-SDK) and copy it to `<game>\bin\win_x64\plugins\`, next to the RoadPilot telemetry plugin, with the game closed. Remove ETS2LA and other driving assistants.
 2. Select the controller and bind the axes. Close RoadPilot and stand still with the parking brake on. In the game's controls options select _RoadPilot Input_ as a controller (keyboard stays available), then start the helper and assign the steering axis while it moves:
 

@@ -220,6 +220,8 @@ pub enum Stop {
     LiveOutputOff,
     /// Only refuses a start: a signal its checks compare with is missing.
     SignalsMissing,
+    /// Only refuses a start: the semantical input is selected without a measured turn rate.
+    SteeringNotMeasured,
     /// Only refuses a start: not every steering input has been seen with the game in front.
     TakeoverNotReady,
     /// Only refuses a start: a steering key or stick is still held.
@@ -461,6 +463,8 @@ pub struct Pilot {
     trim: f32,
     /// Seconds the wheels have disagreed with, or ignored, the command.
     reversed_s: f32,
+    turns_the_wheel: bool,
+    last_wheel_deg: Option<f32>,
     ineffective_s: f32,
     override_s: f32,
     throttle_override_s: f32,
@@ -556,6 +560,7 @@ impl Pilot {
         self.steering = 0.0;
         self.trim = 0.0;
         self.reversed_s = 0.0;
+        self.last_wheel_deg = None;
         self.ineffective_s = 0.0;
         self.override_s = 0.0;
         self.throttle_override_s = 0.0;
@@ -821,6 +826,24 @@ impl Pilot {
         self.release(Stop::InvalidTelemetry)
     }
 
+    /// Stopped for a reason after which nothing may turn the wheel.
+    pub(super) fn hands_off(&self) -> bool {
+        matches!(
+            self.stop,
+            Some(
+                Stop::SteeringReversed
+                    | Stop::SteeringIneffective
+                    | Stop::DriverOverride
+                    | Stop::ManualSteering
+            )
+        )
+    }
+
+    /// The steering goes to a device that turns the wheel instead of positioning it.
+    pub(super) fn set_turns_the_wheel(&mut self, turns: bool) {
+        self.turns_the_wheel = turns;
+    }
+
     pub(super) fn emergency_stopping(&self) -> bool {
         self.stop == Some(Stop::Emergency)
     }
@@ -921,9 +944,16 @@ impl Pilot {
 
     fn lateral(&mut self, target: f32, speed: f32, wheel_deg: Option<f32>) -> f32 {
         // Does the truck do what we command? Only judged while moving.
+        // A device that turns the wheel needs time to bring it over from the other side; on
+        // the way there it is not reversed.
+        let returning = self.turns_the_wheel
+            && wheel_deg
+                .zip(self.last_wheel_deg)
+                .is_some_and(|(w, last)| (w - last) * self.steering > 0.0);
+        self.last_wheel_deg = wheel_deg;
         match wheel_deg {
             Some(w) if speed > 1.0 && self.steering.abs() > 0.08 => {
-                if w * self.steering < 0.0 && w.abs() > 2.0 {
+                if w * self.steering < 0.0 && w.abs() > 2.0 && !returning {
                     self.reversed_s += DT;
                 } else {
                     self.reversed_s = 0.0;
@@ -946,15 +976,7 @@ impl Pilot {
             self.request_stop(Stop::SteeringIneffective);
         }
         // With steering that does not work as commanded, hands off is the safest.
-        if matches!(
-            self.stop,
-            Some(
-                Stop::SteeringReversed
-                    | Stop::SteeringIneffective
-                    | Stop::DriverOverride
-                    | Stop::ManualSteering
-            )
-        ) {
+        if self.hands_off() {
             self.steering = 0.0;
             self.trim = 0.0;
             return 0.0;
@@ -989,6 +1011,9 @@ mod tests {
         wheel_deg: f32,
         steering_sign: f32,
         wheel_gain: f32,
+        /// A semantical device instead: the value turns the wheel, this many degrees per
+        /// second per unit.
+        pub(super) turns_deg_per_s: Option<f32>,
         power: f32,
         /// The truck's own wheelbase and wheel angle at full input.
         wheelbase: f32,
@@ -1010,6 +1035,7 @@ mod tests {
                 wheel_deg: 0.0,
                 steering_sign: 1.0,
                 wheel_gain: 1.0,
+                turns_deg_per_s: None,
                 power: 1.0,
                 wheelbase: VehicleModel::default().wheelbase_m,
                 max_wheel_deg: MAX_WHEEL_DEG,
@@ -1031,7 +1057,13 @@ mod tests {
         pub(super) fn apply(&mut self, r: ControlRequest) {
             let steering = r.steering.unwrap_or(0.0) * self.steering_sign;
             let aimed = steering * self.max_wheel_deg * self.wheel_gain;
-            self.wheel_deg += (aimed - self.wheel_deg) * (DT / 0.2);
+            match self.turns_deg_per_s {
+                None => self.wheel_deg += (aimed - self.wheel_deg) * (DT / 0.2),
+                Some(rate) => {
+                    self.wheel_deg = (self.wheel_deg + steering * rate * DT)
+                        .clamp(-self.max_wheel_deg, self.max_wheel_deg);
+                }
+            }
             let accel = r.throttle * 2.5 * self.power - r.brake * self.full_brake - 0.05;
             let v = (self.o.speed_mps + accel * DT).max(0.0);
             let yaw = v / self.wheelbase * self.wheel_deg.to_radians().tan();

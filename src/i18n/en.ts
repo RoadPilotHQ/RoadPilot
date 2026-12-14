@@ -880,6 +880,8 @@ export const en = {
   'autonomy.stopReason.liveOutputOff': 'Live output is off. Enable it before starting.',
   'autonomy.stopReason.signalsMissing':
     'The telemetry does not report brake, throttle, wheel angle or parking brake. Live driving needs all four.',
+  'autonomy.stopReason.steeringNotMeasured':
+    'The semantic input is selected, but the steering turn rate has not been measured and set.',
   'autonomy.stopReason.takeoverNotReady':
     'Not every steering input has been detected with the game in front: tap A and D there.',
   'autonomy.stopReason.steeringHeld': 'A steering key or stick is still held. Let go of it.',

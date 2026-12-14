@@ -3,14 +3,12 @@
 
 use super::super::protocol::{MESSAGE_LEN, WireMessage, encode};
 use super::super::sink::{Delivery, OperatingMode};
+use super::input_method::InputMethod;
 use super::{OutputPort, sealed};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::SeqCst};
-
-/// The input plugin's pipe (RoadPilot-SDK, docs/PROTOCOL.md).
-const PIPE: &str = r"\\.\pipe\roadpilot-input-v1";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PipeState {
@@ -22,6 +20,9 @@ pub enum PipeState {
     /// A write failed.
     Failed,
 }
+
+/// The protocol version of the semantical input plugin.
+const SEMANTIC_VERSION: u16 = 3;
 
 /// Selects live output and reports what the port did. Live output is **off** at every start.
 impl PipeState {
@@ -40,9 +41,22 @@ pub struct OutputSwitch {
     live: AtomicBool,
     state: AtomicU8,
     written: AtomicU64,
+    /// The plugin written to, fixed for the run of the application.
+    method: InputMethod,
 }
 
 impl OutputSwitch {
+    pub fn new(method: InputMethod) -> Self {
+        Self {
+            method,
+            ..Self::default()
+        }
+    }
+
+    pub fn method(&self) -> InputMethod {
+        self.method
+    }
+
     pub fn is_live(&self) -> bool {
         self.live.load(SeqCst)
     }
@@ -97,7 +111,8 @@ pub struct PipePort {
 
 impl PipePort {
     pub fn new(switch: Arc<OutputSwitch>) -> Self {
-        Self::at(switch, PIPE)
+        let path = switch.method().pipe();
+        Self::at(switch, path)
     }
 
     pub(crate) fn at(switch: Arc<OutputSwitch>, path: &'static str) -> Self {
@@ -121,6 +136,7 @@ impl OutputPort for PipePort {
     }
 
     fn write(&mut self, message: &[u8; MESSAGE_LEN]) -> Delivery {
+        let method = self.switch.method();
         if !self.switch.is_live() {
             let Some(mut pipe) = self.pipe.take() else {
                 return Delivery::NotTransmitted;
@@ -128,7 +144,8 @@ impl OutputPort for PipePort {
             // Whatever was to be written, only a disarm leaves: a command must not follow a
             // revocation, and the disarm owed after one still reaches the plugin.
             let disarm = encode(&WireMessage::Disarm);
-            let sent = matches!(pipe.write(&disarm), Ok(n) if n == disarm.len());
+            let bytes = for_plugin(method, &disarm);
+            let sent = matches!(pipe.write(&bytes), Ok(n) if n == bytes.len());
             drop(pipe);
             self.switch.report(PipeState::Idle, None);
             if !sent {
@@ -151,7 +168,8 @@ impl OutputPort for PipePort {
             }
         }
         // One write is one message for the message-mode pipe.
-        let written = self.pipe.as_mut().map(|p| p.write(message));
+        let bytes = for_plugin(method, message);
+        let written = self.pipe.as_mut().map(|p| p.write(&bytes));
         match written {
             Some(Ok(n)) if n == message.len() => {
                 self.switch.report(PipeState::Connected, None);
@@ -166,6 +184,16 @@ impl OutputPort for PipePort {
             }
         }
     }
+}
+
+/// The semantical plugin takes the same message as protocol version 3 only, so that neither
+/// plugin ever reads a steering value meant for the other.
+fn for_plugin(method: InputMethod, message: &[u8; MESSAGE_LEN]) -> [u8; MESSAGE_LEN] {
+    let mut bytes = *message;
+    if matches!(method, InputMethod::Semantic { .. }) {
+        bytes[4..6].copy_from_slice(&SEMANTIC_VERSION.to_le_bytes());
+    }
+    bytes
 }
 
 #[cfg(test)]
@@ -183,6 +211,18 @@ mod tests {
         assert_eq!(port.write(&[0; MESSAGE_LEN]), Delivery::Failed);
         assert_eq!(switch.pipe(), PipeState::Unavailable);
         assert_eq!(switch.written(), 0);
+    }
+
+    #[test]
+    fn every_message_for_the_semantical_plugin_is_version_3() {
+        let disarm = encode(&WireMessage::Disarm);
+        assert_eq!(for_plugin(InputMethod::Generic, &disarm), disarm);
+        let semantic = for_plugin(InputMethod::Semantic { turn_rate: None }, &disarm);
+        assert_eq!(semantic[4..6], [3, 0]);
+        assert_eq!(
+            (&semantic[..4], &semantic[6..]),
+            (&disarm[..4], &disarm[6..])
+        );
     }
 
     /// Against a pipe server like the plugin's: inbound, message mode.

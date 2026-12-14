@@ -10,6 +10,7 @@ mod navigation;
 mod platform;
 mod telemetry;
 
+use control::gate::input_method::InputMethod;
 use control_app::{ABORT_GRACE, ControlSlot, SHUTDOWN_GRACE, STATUS_EVENT, ShutdownOutcome};
 use diagnostics::recorder::Recorder;
 use diagnostics::session::{self, RecorderControl};
@@ -117,7 +118,7 @@ pub fn run() {
 
             // The control runtime. If it cannot start, the application still runs and
             // reports control as unavailable; nothing is ever encoded in that case.
-            let driving = Driving::default();
+            let driving = Driving::with_input(InputMethod::from_env());
             if let Err(error) = driving.steering.clone().spawn() {
                 eprintln!("RoadPilot: steering takeover detection not started: {error}");
             }

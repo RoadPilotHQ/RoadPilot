@@ -21,6 +21,7 @@ export type StopCode =
   | 'justStopped'
   | 'liveOutputOff'
   | 'signalsMissing'
+  | 'steeringNotMeasured'
   | 'takeoverNotReady'
   | 'steeringHeld'
   | 'arrived'

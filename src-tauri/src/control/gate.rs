@@ -126,6 +126,7 @@
 //! thread. The reaction is *bounded by the checks*, not real-time: no reaction time is
 //! guaranteed on Windows.
 
+pub mod input_method;
 pub mod live;
 
 use super::command::ControlCommand;

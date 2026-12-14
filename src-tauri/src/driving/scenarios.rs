@@ -4,6 +4,7 @@
 
 use super::tests::{Truck, arc, line};
 use super::*;
+use crate::driving::rate_steering::RateSteering;
 
 /// What one drive did.
 #[derive(Debug, PartialEq)]
@@ -68,6 +69,13 @@ impl Drive {
 }
 
 fn drive(points: &[[f32; 2]], target_kmh: f32, start_mps: f32) -> Drive {
+    drive_with(points, target_kmh, start_mps, None)
+}
+
+/// With `turns` set, through a semantical device that turns the wheel that many degrees per
+/// second per unit and answers three ticks late; the pipeline then limits the turning command
+/// as [`SteeringRateLimiter`](crate::control::command::SteeringRateLimiter) does.
+fn drive_with(points: &[[f32; 2]], target_kmh: f32, start_mps: f32, turns: Option<f32>) -> Drive {
     let mut p = Pilot::default();
     p.set_settings(Settings {
         target_mps: target_kmh / 3.6,
@@ -77,6 +85,11 @@ fn drive(points: &[[f32; 2]], target_kmh: f32, start_mps: f32) -> Drive {
     p.set_path(Path::driven(points.iter().copied()));
     let mut truck = Truck::peterbilt(points[0][0], points[0][1], 0.0);
     truck.o.speed_mps = start_mps;
+    truck.turns_deg_per_s = turns;
+    let mut rate = RateSteering::default();
+    // The rate the controller is told; the truck's own may differ.
+    let assumed = turns.map_or(0.0, |t| t.clamp(60.0, 160.0));
+    let mut late = std::collections::VecDeque::from([0.0_f32; 3]);
     let (mut pressure, mut sent) = (0.0_f32, 0.0_f32);
     let mut result = Drive {
         stop: None,
@@ -87,15 +100,33 @@ fn drive(points: &[[f32; 2]], target_kmh: f32, start_mps: f32) -> Drive {
         let mut r = p.step(&truck.o);
         assert!(r.throttle == 0.0 || r.brake == 0.0, "both pedals: {r:?}");
         let t = p.telemetry();
+        if turns.is_some() {
+            r = rate.convert(&mut p, r, truck.o.wheel_angle_deg, assumed);
+        }
         let steering = r.steering.unwrap_or(0.0);
         assert!(steering.is_finite() && r.brake.is_finite() && r.throttle.is_finite());
-        sent += (steering.clamp(-0.5, 0.5) - sent).clamp(-0.8 * DT, 0.8 * DT);
+        let wanted = steering.clamp(-0.5, 0.5);
+        if turns.is_none() {
+            sent += (wanted - sent).clamp(-0.8 * DT, 0.8 * DT);
+        } else if wanted * sent < 0.0 {
+            sent = 0.0;
+        } else if wanted.abs() <= sent.abs() {
+            sent = wanted;
+        } else {
+            sent += (wanted - sent).clamp(-0.8 * DT, 0.8 * DT);
+        }
         result
             .trace
             .push([t.along_m, truck.o.speed_mps, r.throttle, r.brake, sent]);
         result.worst_offset = result.worst_offset.max(t.offset_m.abs());
         pressure += ((r.brake - 0.1).max(0.0) / 0.9 - pressure) * (DT / (0.3 + DT));
-        r.steering = Some(sent);
+        r.steering = Some(match turns {
+            None => sent,
+            Some(_) => {
+                late.push_back(sent);
+                late.pop_front().unwrap_or(0.0)
+            }
+        });
         r.brake = pressure;
         truck.apply(r);
         if p.wants_disarm() {
@@ -326,4 +357,24 @@ fn the_same_drive_is_the_same_every_time() {
         Straight(80.0),
     ]);
     assert_eq!(drive(&p, 40.0, 0.0), drive(&p, 40.0, 0.0));
+}
+
+#[test]
+fn a_semantical_device_holds_the_line_through_curves_at_unknown_speeds() {
+    let (p, extents) = route(&[
+        Straight(150.0),
+        Arc(60.0, 90.0),
+        Straight(80.0),
+        Arc(30.0, -90.0),
+        Straight(60.0),
+        Arc(30.0, 60.0),
+        Arc(30.0, -60.0),
+        Straight(150.0),
+    ]);
+    let length = extents.last().unwrap().1;
+    // The controller is told the truck's rate, except at the ends, where it is told a wrong one.
+    for turns in [60.0, 80.0, 120.0, 160.0, 55.0, 190.0] {
+        let d = drive_with(&p, 30.0, 0.0, Some(turns));
+        well_driven(&format!("semantic {turns}"), &d, length, 6);
+    }
 }

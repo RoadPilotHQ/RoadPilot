@@ -7,18 +7,21 @@ pub mod devices;
 pub mod hardware;
 pub mod interface;
 pub mod pilot;
+pub mod rate_steering;
 pub mod route_analysis;
 pub mod speed_plan;
 pub mod takeover;
 pub mod vehicle_model;
 
 use crate::control::command::ControlRequest;
+use crate::control::gate::input_method::{InputMethod, TURN_RATES};
 use crate::control::gate::live::OutputSwitch;
 use crate::control::sender::RequestSource;
 use crate::control::status::{ControlStatus, FreshnessCode, StateCode};
 use crate::control::vehicle::VehicleState;
 use interface::InterfaceWatch;
 use pilot::{Observation, Phase, Pilot, Stop, Telemetry};
+use rate_steering::RateSteering;
 use serde::Serialize;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
@@ -212,6 +215,14 @@ pub struct Driving {
 }
 
 impl Driving {
+    /// Drives through the given input plugin.
+    pub fn with_input(method: InputMethod) -> Self {
+        Self {
+            output: Arc::new(OutputSwitch::new(method)),
+            ..Self::default()
+        }
+    }
+
     pub fn pilot(&self) -> MutexGuard<'_, Pilot> {
         self.pilot.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -345,6 +356,7 @@ impl Driving {
             driving: self.clone(),
             last: IDLE,
             done: false,
+            rate: RateSteering::default(),
         })
     }
 }
@@ -360,6 +372,8 @@ struct Source {
     driving: Driving,
     last: ControlRequest,
     done: bool,
+    /// Used only with the semantical input plugin.
+    rate: RateSteering,
 }
 
 impl RequestSource for Source {
@@ -397,10 +411,21 @@ impl RequestSource for Source {
         } else if !reports_driver_signals(state) {
             pilot.let_go()
         } else {
-            pilot.step(&Observation {
+            let observed = Observation {
                 manual_steering: manual,
                 ..observation(state)
-            })
+            };
+            let request = pilot.step(&observed);
+            match self.driving.output.method() {
+                InputMethod::Generic => request,
+                InputMethod::Semantic { turn_rate } => self.rate.convert(
+                    &mut pilot,
+                    request,
+                    observed.wheel_angle_deg,
+                    // No drive starts without a rate; see `may_activate`.
+                    turn_rate.map_or(f32::from(*TURN_RATES.end()), f32::from),
+                ),
+            }
         };
         self.done = pilot.wants_disarm();
         let telemetry = pilot.telemetry();
@@ -427,6 +452,8 @@ impl RequestSource for Source {
             Some(Stop::LiveOutputOff)
         } else if !reports_driver_signals(state) {
             Some(Stop::SignalsMissing)
+        } else if self.driving.output.method() == (InputMethod::Semantic { turn_rate: None }) {
+            Some(Stop::SteeringNotMeasured)
         } else if !steering.ready(Instant::now()) {
             Some(Stop::TakeoverNotReady)
         } else if steering.held() {
@@ -449,6 +476,7 @@ impl RequestSource for Source {
     fn activated(&mut self) {
         // A request of an earlier drive must never stand in for the first one of this drive.
         self.last = IDLE;
+        self.rate.reset();
         let settings = {
             let mut pilot = self.driving.pilot();
             pilot.reset();
@@ -830,6 +858,36 @@ mod tests {
             .pilot()
             .set_path(pilot::Path::new([[0.0, 0.0], [0.0, -500.0]]));
         driving
+    }
+
+    #[test]
+    fn a_semantical_drive_needs_a_measured_turn_rate_and_commands_turning() {
+        for (turn_rate, starts) in [(None, false), (Some(80), true)] {
+            let mut driving = Driving::with_input(InputMethod::Semantic { turn_rate });
+            driving.interface.beat(Instant::now());
+            driving
+                .pilot()
+                .set_path(pilot::Path::new([[0.0, 0.0], [0.0, -500.0]]));
+            driving.output.set_live(true);
+            prove(&driving.steering);
+            let mut source = driving.source();
+            assert_eq!(source.may_activate(&standing_state()), starts);
+            if !starts {
+                assert_eq!(driving.pilot().refusal, Some(Stop::SteeringNotMeasured));
+                continue;
+            }
+            source.activated();
+            // A wheel 8 degrees to the left on a straight route: a command to the right, and
+            // zero rather than a position once the drive is released.
+            let mut turned = standing_state();
+            turned.wheel_steering_rot = Some(8.0 / 360.0);
+            let r = source.next_request(&turned);
+            assert!(r.steering.unwrap() < 0.0, "{r:?}");
+            driving.output.set_live(false);
+            assert_eq!(source.next_request(&turned), IDLE);
+            driving = Driving::default();
+            assert_eq!(driving.output.method(), InputMethod::Generic);
+        }
     }
 
     #[test]
