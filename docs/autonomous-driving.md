@@ -2,7 +2,7 @@
 
 RoadPilot can steer, accelerate and brake a truck along a planned route through the RoadPilot Input plugin ([RoadPilot-SDK](https://github.com/RoadPilotHQ/RoadPilot-SDK)).
 
-**Status: one autonomous lap has been driven in ATS (2026-12-13, saved test-track lap, 10 km/h, verified by the user; [live-tests.md](live-tests.md)).** It is a single lap without measurements. Planned map routes, higher speeds and the takeover functions during a live drive are tested in simulation only or not reported as tested. The controller has changed since that lap and has not been driven again: [Phase 9](phase-9.md).
+**Status: one autonomous lap has been driven in ATS (2026-12-13, saved test-track lap, 10 km/h, verified by the user; [live-tests.md](live-tests.md)).** It is a single lap without measurements. Planned map routes, higher speeds and the takeover functions during a live drive are tested in simulation only or not reported as tested. The controller has changed since that lap and has not been driven again: [Phase 9](phase-9.md), [Phase 10](phase-10.md).
 
 Single player only. Multiplayer mods generally forbid autopilots.
 
@@ -28,7 +28,10 @@ window  --------> window watch           own thread; takes live output away when
                  '--> pipe port --> roadpilot-input plugin --> game
 ```
 
-- `src-tauri/src/driving/pilot.rs`: pure controller. Pure pursuit steering, curve speed from the route geometry (1.2 m/s² lateral, 0.9 m/s² planned braking), acceleration-limited PI throttle (below) and braking controlled by the measured deceleration.
+- `src-tauri/src/driving/pilot.rs`: pure controller. Pure pursuit steering, acceleration-limited PI throttle (below) and braking controlled by the measured deceleration.
+- `src-tauri/src/driving/route_analysis.rs`: curvature and curves of the route, worked out once when the route is set.
+- `src-tauri/src/driving/speed_plan.rs`: curve speeds (1.2 m/s² lateral) over the next 500 m, early throttle lift and braking by the deceleration the distance needs.
+- `src-tauri/src/driving/vehicle_model.rs`: what is assumed about the truck. Models and limits: [Phase 10](phase-10.md).
 - `src-tauri/src/control/`: the supervised pipeline of [control.md](control.md), unchanged in its rules. The controller is its request source.
 - `src-tauri/src/control/gate/live.rs`: the only code that writes to the plugin, and only while live output is selected.
 - The UI (`src/ui/autonomy/`) configures, starts and stops. It is not part of the control loop.
@@ -244,6 +247,7 @@ A closed test-track lap was driven live on 2026-12-13 ([live-tests.md](live-test
 - The wheelbase comes from the truck's wheel geometry; the 40° wheel angle at full input was measured on one truck only ([Phase 9](phase-9.md)).
 - No lane data in the running application, so the lane offset must be chosen by hand and is wrong on roads of other widths. Sharp junction turns will likely leave the lane.
 - The route has no elevation; hills are not anticipated.
+- The predictive speed planning is tested in simulation only; its limits are listed in [Phase 10](phase-10.md#known-limitations).
 - Wheel, gamepad and mouse takeover have not been tried with real devices (see Steering takeover).
 - The accelerator detection is tested in simulation only; if the game reports more effective throttle than was sent (a pedal curve, a gear change), the drive ends although you did nothing.
 - The throttle gains and limits are not tuned against a real truck.
