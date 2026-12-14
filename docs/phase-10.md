@@ -32,3 +32,20 @@ The supervisor, the command limits, the output gate and every release condition 
 
 The correction of faulty points applies to the analysis only; the steering follows the route as
 given.
+
+## Speed plan and predictive braking
+
+`speed_plan::plan` runs on every control tick over the next 500 m of the analysis. With the curve
+radius `R`, the distance `d` to 10 m before the curvature and the speed `v`:
+
+| Value | Model | Used for |
+| --- | --- | --- |
+| Curve speed | `sqrt(1.2 m/s² · R)`, at least 2 m/s | all below |
+| Limit here | curve speed of places with `d ≤ 0` | overspeed braking (above 0.4 m/s, as before) |
+| Throttle ceiling | `sqrt(v_curve² + 2 · 0.4 m/s² · d)` | what the throttle aims for: it lifts early and does not accelerate into a braking zone |
+| Braking needed | `(v² − v_curve²) / (2 · (d − v · 0.4 s))`, room at least 5 m | braking starts at 0.6 m/s², ends below 0.25 m/s², at most 2.0 m/s² planned |
+
+The braking needed is handed to the Phase 9 brake controller, which turns it into a pedal and
+corrects it from the measured deceleration; its cap of 0.6 pedal and the brake slew of 0.8/s are
+unchanged. On a planned route with a lane offset, right-hand curves are judged by the smaller
+radius the truck drives. The planning of the route's end is unchanged.

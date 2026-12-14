@@ -8,6 +8,7 @@ pub mod hardware;
 pub mod interface;
 pub mod pilot;
 pub mod route_analysis;
+pub mod speed_plan;
 pub mod takeover;
 
 use crate::control::command::ControlRequest;

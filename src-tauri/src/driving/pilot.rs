@@ -9,6 +9,8 @@
 //! Units: metres, m/s, degrees; heading counterclockwise from north, X east, Z south; positive
 //! steering = left.
 
+use super::route_analysis::RouteAnalysis;
+use super::speed_plan;
 use crate::control::command::ControlRequest;
 use serde::Serialize;
 
@@ -29,15 +31,11 @@ const TRIM_MAX: f32 = 0.1;
 const TRIM_HOLD_ABOVE: f32 = 0.5;
 const MIN_LOOKAHEAD_M: f32 = 7.0;
 const LOOKAHEAD_S: f32 = 1.1;
-/// Lateral acceleration the curve speed is planned with.
-const CURVE_LAT_ACCEL: f32 = 1.2;
-/// Deceleration the speed planning counts on.
+/// Deceleration the planning of the route's end counts on, and the least that takes off
+/// speed above a limit.
 const PLAN_DECEL: f32 = 0.9;
 /// Distance before the end of the route at which the truck aims to stand.
 const STOP_MARGIN_M: f32 = 3.0;
-const HORIZON_M: f32 = 150.0;
-/// Distance between the places of the route whose curvature limits the speed.
-const CURVE_STEP_M: f32 = 4.0;
 /// Engaging is refused further from the path than this, or turned further away.
 pub const ENGAGE_MAX_OFFSET_M: f32 = 8.0;
 pub const ENGAGE_MAX_HEADING_DEG: f32 = 35.0;
@@ -263,6 +261,8 @@ pub struct Path {
     driven: bool,
     /// A driven lap whose last point is its first one again.
     closed: bool,
+    /// The curves of the route.
+    analysis: RouteAnalysis,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -300,7 +300,11 @@ impl Path {
             path.points.push(p);
             path.cumulative.push(total);
         }
-        (path.points.len() >= 2).then_some(path)
+        if path.points.len() < 2 {
+            return None;
+        }
+        path.analysis = RouteAnalysis::new(&path.points, &path.cumulative);
+        Some(path)
     }
 
     /// A line the truck itself has driven, such as a recorded lap.
@@ -406,13 +410,6 @@ impl Path {
         [x + (bx - ax) / len * beyond, z + (bz - az) / len * beyond]
     }
 
-    fn heading(&self, s: f32) -> f32 {
-        let i = self.segment_at(s.clamp(0.0, self.length()));
-        let [ax, az] = self.points[i - 1];
-        let [bx, bz] = self.points[i];
-        heading_of(bx - ax, bz - az)
-    }
-
     /// Projects a position onto the segments between `from` and `to` along the path, so that a
     /// route that crosses itself cannot make the position jump.
     pub fn project(&self, x: f32, z: f32, from: f32, to: f32) -> Option<Projection> {
@@ -441,11 +438,8 @@ impl Path {
         best.map(|(_, p)| p)
     }
 
-    /// Change of direction per metre around `s` (1/m).
-    fn curvature(&self, s: f32) -> f32 {
-        const HALF: f32 = 8.0;
-        let turned = wrap(self.heading(s + HALF) - self.heading(s - HALF));
-        turned.to_radians().abs() / (2.0 * HALF)
+    pub fn analysis(&self) -> &RouteAnalysis {
+        &self.analysis
     }
 }
 
@@ -462,6 +456,8 @@ pub struct Pilot {
     /// Braking to a plan (a curve or the end of the route), and the pedal correction for it.
     slowing: bool,
     brake_trim: f32,
+    /// Braking because a curve ahead needs it.
+    curving: bool,
     integral: f32,
     /// The speed currently aimed for on the way to the target; `None` until the first tick
     /// under power, which starts it at the truck's own speed.
@@ -561,6 +557,7 @@ impl Pilot {
         self.brake = 0.0;
         self.slowing = false;
         self.brake_trim = 0.0;
+        self.curving = false;
         self.integral = 0.0;
         self.setpoint = None;
         self.last_speed = None;
@@ -663,6 +660,9 @@ impl Pilot {
         let mut length_m = 0.0;
         // The deceleration that brings the truck to stand at the end of the route.
         let mut arrive_decel = 0.0;
+        // What holds here and now, and the braking the curves ahead need.
+        let mut limit = target;
+        let mut curve_decel = 0.0;
 
         let projection = self.path.as_ref().and_then(|path| match self.along {
             Some(a) => path.project(o.x, o.z, a - 20.0, a + 60.0),
@@ -700,25 +700,14 @@ impl Pilot {
                 steering_target = (wheel / MAX_WHEEL_DEG).clamp(-1.0, 1.0);
 
                 // Speed: curves ahead and the end of the route.
-                let mut curve_limit = f32::INFINITY;
-                // Sampled at fixed places of the route: with places that move with the truck, a
-                // curve is hit on one tick and missed on the next, and the limit flickers.
-                let mut at = (p.along / CURVE_STEP_M).floor() * CURVE_STEP_M;
-                while at <= (p.along + HORIZON_M).min(length_m) {
-                    let k = path.curvature(at);
-                    if k > 0.003 {
-                        let ahead = (at - p.along - 10.0).max(0.0);
-                        let corner_sq = CURVE_LAT_ACCEL / k;
-                        let allowed = (corner_sq + 2.0 * PLAN_DECEL * ahead).sqrt();
-                        curve_limit = curve_limit.min(allowed.max(2.0));
-                    }
-                    at += CURVE_STEP_M;
-                }
+                let plan = speed_plan::plan(path.analysis(), p.along, speed, lane, BRAKE_DELAY_S);
+                limit = limit.min(plan.limit_mps);
+                curve_decel = plan.decel_mps2;
                 let remaining = (length_m - p.along - STOP_MARGIN_M).max(0.0);
                 let end_limit = (2.0 * PLAN_DECEL * remaining).sqrt();
-                let turning = path.curvature(p.along) > 0.01;
-                if curve_limit < target {
-                    target = curve_limit;
+                let turning = path.analysis().curvature_at(p.along).abs() > 0.01;
+                if plan.ceiling_mps < target {
+                    target = plan.ceiling_mps;
                     phase = Phase::ApproachingCurve;
                 }
                 if turning {
@@ -728,6 +717,7 @@ impl Pilot {
                     target = end_limit;
                     phase = Phase::ApproachingStop;
                 }
+                limit = limit.min(end_limit);
                 let room = (remaining - speed * BRAKE_DELAY_S).max(0.5);
                 arrive_decel = speed * speed / (2.0 * room);
                 if remaining <= 0.5 {
@@ -770,25 +760,35 @@ impl Pilot {
             };
         }
 
-        let over = speed - target;
+        let over = speed - if self.stop.is_some() { 0.0 } else { limit };
+        self.curving = self.stop.is_none()
+            && curve_decel
+                >= if self.curving {
+                    speed_plan::BRAKE_RELEASE_DECEL
+                } else {
+                    speed_plan::BRAKE_START_DECEL
+                };
         let arriving = arrive_decel
             >= if self.slowing {
                 ARRIVE_RELEASE_DECEL
             } else {
                 ARRIVE_DECEL
             };
-        self.slowing = self.stop.is_none() && (arriving || over > 0.4);
+        let overspeed = over > 0.4;
+        self.slowing = self.stop.is_none() && (arriving || overspeed || self.curving);
         let wanted_decel = self.slowing.then(|| {
-            let curve = if over > 0.0 {
+            let excess = if overspeed || (arriving && over > 0.0) {
                 PLAN_DECEL + 0.5 * over
             } else {
                 0.0
             };
-            if arriving {
-                arrive_decel.max(curve)
+            let ahead = if self.curving {
+                curve_decel.min(speed_plan::MAX_CURVE_DECEL)
             } else {
-                curve
-            }
+                0.0
+            };
+            let end = if arriving { arrive_decel } else { 0.0 };
+            excess.max(ahead).max(end)
         });
         self.longitudinal(speed, target, wanted_decel);
         if braking {
@@ -841,6 +841,7 @@ impl Pilot {
         (self.throttle, self.brake, self.steering) = (0.0, 0.0, 0.0);
         self.slowing = false;
         self.brake_trim = 0.0;
+        self.curving = false;
         self.integral = 0.0;
         self.setpoint = None;
         self.last_speed = None;
@@ -1198,7 +1199,7 @@ mod tests {
             result.ticks = tick;
             result.worst_offset = result.worst_offset.max(t.offset_m.abs());
             result.fastest = result.fastest.max(truck.o.speed_mps);
-            if tight.curvature(t.along_m) > 1.0 / 30.0 {
+            if tight.analysis().curvature_at(t.along_m).abs() > 1.0 / 30.0 {
                 result.fastest_in_tight = result.fastest_in_tight.max(truck.o.speed_mps);
             }
             result.steering_step = result.steering_step.max((sent - before).abs());
