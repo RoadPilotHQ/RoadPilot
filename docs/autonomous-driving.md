@@ -28,7 +28,7 @@ window  --------> window watch           own thread; takes live output away when
                  '--> pipe port --> roadpilot-input plugin --> game
 ```
 
-- `src-tauri/src/driving/pilot.rs`: pure controller. Pure pursuit steering, curve speed from the route geometry (1.2 m/s² lateral, 0.9 m/s² planned braking), acceleration-limited PI throttle (below) and proportional braking.
+- `src-tauri/src/driving/pilot.rs`: pure controller. Pure pursuit steering, curve speed from the route geometry (1.2 m/s² lateral, 0.9 m/s² planned braking), acceleration-limited PI throttle (below) and braking controlled by the measured deceleration.
 - `src-tauri/src/control/`: the supervised pipeline of [control.md](control.md), unchanged in its rules. The controller is its request source.
 - `src-tauri/src/control/gate/live.rs`: the only code that writes to the plugin, and only while live output is selected.
 - The UI (`src/ui/autonomy/`) configures, starts and stops. It is not part of the control loop.
@@ -63,7 +63,8 @@ The throttle control does not work on the target speed directly but on an aimed-
 - PI throttle on the difference (0.25 per m/s, integral 0.04 per m/s and second). The integral is held while the output cannot follow or the truck already gains speed about as planned.
 - Measured acceleration above the limit takes throttle away.
 - The throttle never exceeds the **throttle limit** (default 40 %, selectable 20–60 %; the pipeline's command limit stays 60 %) and rises by at most 20 % per second. Releasing is immediate.
-- More than 0.4 m/s above the target, the throttle is zero and the brake is applied in proportion (at most 0.6). Both pedals are never requested together.
+- More than 0.4 m/s above the target, the throttle is zero and the brake aims for a deceleration of 0.9 m/s² plus half the excess. Towards the end of the route it aims for the deceleration that stands the truck there, from 0.5 m/s² on. The pedal starts from an estimate and is corrected from the measured deceleration (at most 0.6). Both pedals are never requested together.
+- Stops for safety (requested, off route, parking brake, emergency) brake with fixed values, not with this control.
 
 The acceleration limit is a control goal, not a guarantee: a downhill road or a very light truck can exceed it for a moment.
 

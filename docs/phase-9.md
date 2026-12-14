@@ -36,7 +36,7 @@ One truck, a Peterbilt 389 without trailer, ATS 1.8, from the manual calibration
 | #   | Content                                 | State       |
 | --- | --------------------------------------- | ----------- |
 | WP1 | Vehicle geometry and steering           | Implemented |
-| WP2 | Braking and stopping at the destination | Planned     |
+| WP2 | Braking and stopping at the destination | Implemented |
 
 ### WP1: vehicle geometry and steering
 
@@ -57,6 +57,32 @@ Simulated with the measured truck on the closed test lap (tightest radius 25 m),
 | 30 km/h, wheels turn 20 % more | —      | 0.30 m |
 
 The simulated truck is a simple bicycle model with a lag of 0.2 s. It has no tyres, mass or slope.
+
+### WP2: braking and stopping at the destination
+
+- The deceleration needed to stand 3 m before the end of the route is worked out from the distance left (less what is travelled in 0.4 s of brake delay) and the speed. Braking for it starts at 0.5 m/s² and ends below 0.15 m/s².
+- For this and for curves the pedal starts from an estimate (0.08 plus the wanted deceleration / 8) and is corrected from the measured deceleration, within -0.15 to +0.4; planned braking stays at or below 0.6.
+- Unchanged: how arrival is recognised (at most 0.5 m of route left), the fixed standstill brake, the release after a confirmed standstill and every safety stop.
+
+Simulated on a 150 m straight at 10, 25 and 40 km/h with brakes of 5 and 10 m/s², delay 0.1-0.5 s, a pedal dead zone and a slope of up to 0.3 m/s² either way (24 cases), relative to the intended stopping point:
+
+| Measure                      | Before          | After           |
+| ---------------------------- | --------------- | --------------- |
+| Stopping point               | -0.1 to +4.5 m  | -0.4 to 0.0 m   |
+| Hardest deceleration         | 1.1 to 2.5 m/s² | 0.6 to 1.6 m/s² |
+| Brake applications in a stop | 1               | 1 to 3          |
+
+On the closed test lap the controller now applies the brake up to seven times instead of at most six. Positive means beyond the point; +4.5 m is 1.5 m past the end of the route.
+
+## Open risks
+
+- Nothing here has run in ATS. Partial braking, the brake delay and the dead zone of the truck are assumed in the simulation.
+- How the game maps RoadPilot's steering axis is unmeasured. The correction covers about 0.1 of input.
+- The 40° wheel angle comes from one truck. Trailers are not modelled.
+- The longer wheelbase means curves below about 17 m cannot be steered. A planned route through a junction can be tighter; the drive then leaves the line and stops beyond 12 m.
+- The controller steers the truck's origin, which lies ahead of the rear axle; the effect in tight curves is not modelled.
+- Curves are not slowed for before 150 m, and the route has no elevation.
+- No traffic, obstacles, signs or lights.
 
 ## Before the first drive with these changes
 

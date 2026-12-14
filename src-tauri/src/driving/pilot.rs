@@ -47,8 +47,22 @@ pub const MAX_CLOSE_M: f32 = 20.0;
 const MIN_REMAINING_M: f32 = 10.0;
 /// Driving further from the path than this ends in a controlled stop.
 pub const MAX_OFFSET_M: f32 = 12.0;
-/// Full-scale brake deceleration assumed for planned braking.
-const BRAKE_FULL_DECEL: f32 = 5.0;
+/// Planned braking: a first guess of the pedal from the wanted deceleration, then corrected
+/// from the measured one, because what a pedal does differs between trucks and loads.
+const BRAKE_DEAD_PEDAL: f32 = 0.08;
+const BRAKE_DECEL_PER_PEDAL: f32 = 8.0;
+/// Pedal added per m/s² of missing deceleration and second, and the limits of that
+/// correction and of planned braking as a whole.
+const BRAKE_TRIM_GAIN: f32 = 0.12;
+const BRAKE_TRIM_MIN: f32 = -0.15;
+const BRAKE_TRIM_MAX: f32 = 0.4;
+const MAX_PLANNED_BRAKE: f32 = 0.6;
+/// Braking for the end of the route begins when standing there needs this much
+/// deceleration, and ends again below the second value.
+const ARRIVE_DECEL: f32 = 0.5;
+const ARRIVE_RELEASE_DECEL: f32 = 0.15;
+/// How late the brakes answer: the truck travels this long before they act (s).
+const BRAKE_DELAY_S: f32 = 0.4;
 
 /// The player's pedal this far above the controller's, for this long, takes control away.
 const OVERRIDE_PEDAL: f32 = 0.25;
@@ -445,6 +459,9 @@ pub struct Pilot {
     pub refusal: Option<Stop>,
     throttle: f32,
     brake: f32,
+    /// Braking to a plan (a curve or the end of the route), and the pedal correction for it.
+    slowing: bool,
+    brake_trim: f32,
     integral: f32,
     /// The speed currently aimed for on the way to the target; `None` until the first tick
     /// under power, which starts it at the truck's own speed.
@@ -542,6 +559,8 @@ impl Pilot {
         self.stop = None;
         self.throttle = 0.0;
         self.brake = 0.0;
+        self.slowing = false;
+        self.brake_trim = 0.0;
         self.integral = 0.0;
         self.setpoint = None;
         self.last_speed = None;
@@ -642,6 +661,8 @@ impl Pilot {
         let mut offset_m = 0.0;
         let mut along_m = 0.0;
         let mut length_m = 0.0;
+        // The deceleration that brings the truck to stand at the end of the route.
+        let mut arrive_decel = 0.0;
 
         let projection = self.path.as_ref().and_then(|path| match self.along {
             Some(a) => path.project(o.x, o.z, a - 20.0, a + 60.0),
@@ -707,6 +728,8 @@ impl Pilot {
                     target = end_limit;
                     phase = Phase::ApproachingStop;
                 }
+                let room = (remaining - speed * BRAKE_DELAY_S).max(0.5);
+                arrive_decel = speed * speed / (2.0 * room);
                 if remaining <= 0.5 {
                     target = 0.0;
                     self.request_stop(Stop::Arrived);
@@ -747,7 +770,27 @@ impl Pilot {
             };
         }
 
-        self.longitudinal(speed, target);
+        let over = speed - target;
+        let arriving = arrive_decel
+            >= if self.slowing {
+                ARRIVE_RELEASE_DECEL
+            } else {
+                ARRIVE_DECEL
+            };
+        self.slowing = self.stop.is_none() && (arriving || over > 0.4);
+        let wanted_decel = self.slowing.then(|| {
+            let curve = if over > 0.0 {
+                PLAN_DECEL + 0.5 * over
+            } else {
+                0.0
+            };
+            if arriving {
+                arrive_decel.max(curve)
+            } else {
+                curve
+            }
+        });
+        self.longitudinal(speed, target, wanted_decel);
         if braking {
             // No throttle against the player's brake; it rises again from zero.
             self.throttle = 0.0;
@@ -796,6 +839,8 @@ impl Pilot {
     pub(super) fn release(&mut self, reason: Stop) -> ControlRequest {
         self.stop = Some(reason);
         (self.throttle, self.brake, self.steering) = (0.0, 0.0, 0.0);
+        self.slowing = false;
+        self.brake_trim = 0.0;
         self.integral = 0.0;
         self.setpoint = None;
         self.last_speed = None;
@@ -822,13 +867,15 @@ impl Pilot {
         next
     }
 
-    fn longitudinal(&mut self, speed: f32, target: f32) {
+    fn longitudinal(&mut self, speed: f32, target: f32, wanted_decel: Option<f32>) {
         let measured = self.last_speed.map_or(0.0, |last| (speed - last) / DT);
         self.last_speed = Some(speed);
         self.accel += (measured - self.accel) * (DT / (ACCEL_FILTER_S + DT));
 
         let limit = self.settings.max_throttle;
-        let over = speed - target;
+        if wanted_decel.is_none() {
+            self.brake_trim = 0.0;
+        }
         let (mut throttle, mut brake) = (0.0, 0.0);
         if self.stop == Some(Stop::Emergency) {
             brake = 1.0;
@@ -838,9 +885,12 @@ impl Pilot {
             } else {
                 0.35
             };
-        } else if over > 0.4 {
-            // Planned deceleration, stronger the further above the target.
-            brake = ((PLAN_DECEL + 0.5 * over) / BRAKE_FULL_DECEL).min(0.6);
+        } else if let Some(wanted) = wanted_decel {
+            let missing = wanted + self.accel;
+            self.brake_trim = (self.brake_trim + BRAKE_TRIM_GAIN * missing * DT)
+                .clamp(BRAKE_TRIM_MIN, BRAKE_TRIM_MAX);
+            brake = (BRAKE_DEAD_PEDAL + wanted / BRAKE_DECEL_PER_PEDAL + self.brake_trim)
+                .clamp(0.0, MAX_PLANNED_BRAKE);
         } else {
             let error = self.advance_setpoint(speed, target) - speed;
             let excess = self.accel - self.settings.max_accel_mps2;
@@ -1195,7 +1245,7 @@ mod tests {
             assert!(lap.fastest < target / 3.6 + 0.6, "{case}: {}", lap.fastest);
             assert!(lap.most_left > 0.05 && lap.most_right < -0.1, "{case}");
             assert!(lap.steering_step <= 0.6 * DT + 1e-6, "{case}");
-            assert!(lap.brakings <= 6, "{case}: braked {} times", lap.brakings);
+            assert!(lap.brakings <= 7, "{case}: braked {} times", lap.brakings);
         }
     }
 
@@ -1258,6 +1308,107 @@ mod tests {
         assert!(p.trim.abs() > 0.0);
         p.reset();
         assert_eq!(p.trim, 0.0);
+    }
+
+    /// A truck whose brakes answer late and, like the game's, ignore the first tenth of the
+    /// pedal. `slope` is downhill if positive (m/s²).
+    #[derive(Clone, Copy, Debug)]
+    struct Brakes {
+        full: f32,
+        lag_s: f32,
+        dead_zone: f32,
+        slope: f32,
+    }
+
+    struct Approach {
+        /// Where it stood, from the intended place (positive = beyond).
+        miss_m: f32,
+        /// Hardest deceleration over 0.4 s while still faster than 0.5 m/s.
+        hardest: f32,
+        brakings: usize,
+        seconds: f32,
+    }
+
+    /// Drives a straight line of 150 m to its end and measures the stop.
+    fn approach(target_kmh: f32, b: Brakes) -> Approach {
+        let mut p = Pilot::default();
+        p.set_settings(Settings {
+            target_mps: target_kmh / 3.6,
+            lane_offset_m: 0.0,
+            ..Settings::default()
+        });
+        p.set_path(Path::new([[0.0, 0.0], [0.0, -150.0]]));
+        let mut truck = Truck::peterbilt(0.0, 0.0, 0.0);
+        let (mut pressure, mut v) = (0.0_f32, 0.0_f32);
+        let mut speeds = Vec::new();
+        let (mut brakings, mut braking, mut ticks) = (0, false, 0);
+        for tick in 0..5_000 {
+            truck.o.speed_mps = v;
+            let r = p.step(&truck.o);
+            if r.brake > 0.0 && !braking {
+                brakings += 1;
+                braking = true;
+            } else if r.throttle > 0.0 {
+                braking = false;
+            }
+            let pedal = (r.brake - b.dead_zone).max(0.0) / (1.0 - b.dead_zone);
+            pressure += (pedal - pressure) * (DT / (b.lag_s + DT));
+            let mut a = r.throttle * 2.5 - pressure * b.full + b.slope - 0.05;
+            if v <= 0.0 && a < 0.0 {
+                a = 0.0;
+            }
+            v = (v + a * DT).max(0.0);
+            truck.o.z -= v * DT;
+            speeds.push(v);
+            ticks = tick;
+            if p.wants_disarm() {
+                break;
+            }
+        }
+        assert_eq!(p.telemetry().stop, Some(Stop::Arrived), "{b:?}");
+        let hardest = speeds
+            .windows(11)
+            .filter(|w| w[10] > 0.5)
+            .map(|w| (w[0] - w[10]) / (10.0 * DT))
+            .fold(0.0_f32, f32::max);
+        Approach {
+            miss_m: -truck.o.z - (150.0 - STOP_MARGIN_M),
+            hardest,
+            brakings,
+            seconds: ticks as f32 * DT,
+        }
+    }
+
+    #[test]
+    fn stops_at_the_same_place_whatever_the_brakes() {
+        let mut failed = Vec::new();
+        for target in [10.0, 25.0, 40.0] {
+            for full in [5.0, 10.0] {
+                for (lag_s, dead_zone, slope) in [
+                    (0.1, 0.0, 0.0),
+                    (0.5, 0.1, 0.0),
+                    (0.4, 0.1, 0.3),
+                    (0.4, 0.1, -0.3),
+                ] {
+                    let b = Brakes {
+                        full,
+                        lag_s,
+                        dead_zone,
+                        slope,
+                    };
+                    let a = approach(target, b);
+                    let line = format!(
+                        "{target} km/h {b:?}: miss {:.2} m, hardest {:.2}, brakings {}, {:.0} s",
+                        a.miss_m, a.hardest, a.brakings, a.seconds
+                    );
+                    println!("{line}");
+                    if !(a.miss_m.abs() < 0.6 && a.hardest < 1.8 && a.brakings <= 3) {
+                        failed.push(line);
+                    }
+                }
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
     }
 
     #[test]
@@ -1575,20 +1726,31 @@ mod tests {
     #[test]
     fn overspeed_releases_the_throttle_and_brakes_in_proportion() {
         let target = 15.0 / 3.6;
-        for (over, expected) in [(0.2, 0.0), (1.0, 0.28), (3.0, 0.48), (8.0, 0.6)] {
+        let brake_after = |over: f32, ticks: usize, per_tick: f32| {
             let mut p = straight(15.0);
-            let o = Observation {
+            let mut o = Observation {
                 speed_mps: target + over,
                 ..Observation::default()
             };
             let mut r = p.step(&o);
             assert!(r.brake <= 0.8 * DT + 1e-6, "brake ramps: {}", r.brake);
-            for _ in 0..50 {
+            for _ in 0..ticks {
+                o.speed_mps -= per_tick;
                 r = p.step(&o);
+                assert_eq!(r.throttle, 0.0, "{over}");
+                assert!(r.brake <= MAX_PLANNED_BRAKE + 1e-6, "{over}: {}", r.brake);
             }
-            assert_eq!(r.throttle, 0.0, "{over}");
-            assert!((r.brake - expected).abs() < 1e-3, "{over}: {}", r.brake);
-        }
+            r.brake
+        };
+        assert_eq!(brake_after(0.2, 50, 0.0), 0.0);
+        // Further above the target, harder.
+        let (small, large) = (brake_after(1.0, 25, 0.0), brake_after(3.0, 25, 0.0));
+        assert!(small > 0.2 && large > small + 0.1, "{small} {large}");
+        // A truck that does not slow gets more pedal, up to the limit; one that slows much
+        // harder than wanted gets less.
+        assert!(brake_after(1.0, 250, 0.0) > small);
+        assert!(brake_after(8.0, 250, 0.0) > MAX_PLANNED_BRAKE - 1e-3);
+        assert!(brake_after(8.0, 50, 4.0 * DT) < brake_after(8.0, 50, 0.0));
     }
 
     #[test]
