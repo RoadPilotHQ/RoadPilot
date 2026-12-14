@@ -7,6 +7,7 @@ pub mod devices;
 pub mod hardware;
 pub mod interface;
 pub mod pilot;
+pub mod route_analysis;
 pub mod takeover;
 
 use crate::control::command::ControlRequest;
