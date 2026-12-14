@@ -70,3 +70,36 @@ and a weaker brake.
 Pure pursuit, its lookahead and every steering limit are as in Phase 9. Steering and speed are
 coordinated through the plan: the lookahead grows with speed, and the plan keeps the speed in a
 curve low enough that the aim point stays short.
+
+## Scenario tests (simulation)
+
+`src-tauri/src/driving/scenarios.rs`: the measured truck (6.3 m effective wheelbase, 10 m/s² at
+full brake) with brakes that answer with 0.3 s lag and ignore the first tenth of the pedal, and
+the pipeline's steering limits. Every drive also asserts that throttle and brake are never used
+together. Values are from the run of 2026-12-14.
+
+| # | Scenario | Max offset | Hardest decel. | Brake applications |
+| --- | --- | --- | --- | --- |
+| 1 | 800 m straight at 40 km/h | 0.00 m | 0.81 m/s² | 1 |
+| 2 | gentle curve, 200 m | 0.11 m | 0.81 m/s² | 1 |
+| 3 | tight curve, 30 m | 0.16 m | 0.98 m/s² | 2 |
+| 4 | left, right, left (40/30/40 m) | 0.23 m | 1.00 m/s² | 3 |
+| 5 | 40 m curve after 600 m at 50 km/h | 0.15 m | 0.97 m/s² | 2 |
+| 6 | 25 m curve 30 m after standstill | 0.20 m | 0.94 m/s² | 1 |
+| 7 | 50 km/h down to a 20 m curve | 0.24 m | 0.97 m/s² | 2 |
+| 8 | radii 120/35/80 m | 0.13 m | 0.98 m/s² | 2 |
+| 9 | sparse points, route ends in a curve | 0.26 m | 0.98 m/s² | 1 |
+| 11 | 5 km/h through a 30 m curve | 0.18 m | 0.01 m/s² | 2 |
+| 12 | engaged at 50 km/h, 30 m curve 90 m ahead | 0.16 m | 1.69 m/s² | 2 |
+
+The last brake application of a drive is the stop at its end.
+
+- 10 (faulty points): a point 1 m aside, one going back and a doubled one cause no braking
+  before the end of the route; a coordinate that is not a number refuses the route.
+- A 30 m curve only 35 m ahead at 50 km/h cannot be slowed for comfortably: the plan brakes at
+  once and gives no throttle, and the curve is entered at 6.5 m/s instead of 6.0 m/s. The model
+  has no tyre grip, so the offset there (0.2 m) says nothing about the game.
+- The same drive twice gives the same trace.
+
+The Phase 9 tests (laps, stop placement with varied brakes, line keeping, override, emergency
+and release behaviour) pass unchanged in their thresholds.

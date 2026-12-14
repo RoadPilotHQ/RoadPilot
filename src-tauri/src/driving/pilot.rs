@@ -976,12 +976,16 @@ impl Pilot {
 }
 
 #[cfg(test)]
+#[path = "scenarios.rs"]
+mod scenarios;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     /// A small truck model: the wheels follow the input with a lag, speed follows the pedals.
-    struct Truck {
-        o: Observation,
+    pub(super) struct Truck {
+        pub(super) o: Observation,
         wheel_deg: f32,
         steering_sign: f32,
         wheel_gain: f32,
@@ -994,7 +998,7 @@ mod tests {
     }
 
     impl Truck {
-        fn at(x: f32, z: f32, heading_deg: f32) -> Self {
+        pub(super) fn at(x: f32, z: f32, heading_deg: f32) -> Self {
             Self {
                 o: Observation {
                     x,
@@ -1015,7 +1019,7 @@ mod tests {
 
         /// The Peterbilt 389 as measured in ATS (docs/phase-9.md): wheel geometry 6.5 m,
         /// 6.3 m effective in the yaw rate, 40 degrees at full input, 10 m/s² at full brake.
-        fn peterbilt(x: f32, z: f32, heading_deg: f32) -> Self {
+        pub(super) fn peterbilt(x: f32, z: f32, heading_deg: f32) -> Self {
             let mut truck = Self::at(x, z, heading_deg);
             truck.o.wheelbase_m = Some(6.5);
             truck.wheelbase = 6.3;
@@ -1024,7 +1028,7 @@ mod tests {
             truck
         }
 
-        fn apply(&mut self, r: ControlRequest) {
+        pub(super) fn apply(&mut self, r: ControlRequest) {
             let steering = r.steering.unwrap_or(0.0) * self.steering_sign;
             let aimed = steering * self.max_wheel_deg * self.wheel_gain;
             self.wheel_deg += (aimed - self.wheel_deg) * (DT / 0.2);
@@ -1082,7 +1086,7 @@ mod tests {
     }
 
     /// Appends a circular arc; positive `turn_deg` turns right.
-    fn arc(points: &mut Vec<[f32; 2]>, heading: &mut f32, radius: f32, turn_deg: f32) {
+    pub(super) fn arc(points: &mut Vec<[f32; 2]>, heading: &mut f32, radius: f32, turn_deg: f32) {
         let steps = (turn_deg.abs() / 3.0).ceil() as usize;
         let step = turn_deg / steps as f32;
         for _ in 0..steps {
@@ -1095,7 +1099,7 @@ mod tests {
         }
     }
 
-    fn line(points: &mut Vec<[f32; 2]>, heading: f32, length: f32) {
+    pub(super) fn line(points: &mut Vec<[f32; 2]>, heading: f32, length: f32) {
         let [x, z] = *points.last().unwrap();
         let h = heading.to_radians();
         let steps = (length / 2.0).round() as usize;
