@@ -15,11 +15,18 @@ use serde::Serialize;
 /// The fixed control period the controller is stepped with (the sender period).
 pub const DT: f32 = 0.04;
 
-/// Road wheel angle at full steering input (degrees). An assumption; the measured wheel angle
-/// closes the loop around it.
-const MAX_WHEEL_DEG: f32 = 36.0;
-/// Tractor wheelbase used by pure pursuit.
+/// Road wheel angle at full steering input (degrees), measured in ATS (docs/phase-9.md). The
+/// measured wheel angle closes the loop around it.
+const MAX_WHEEL_DEG: f32 = 40.0;
+/// Wheelbase used by pure pursuit when the truck does not report a plausible one.
 const WHEELBASE_M: f32 = 4.0;
+const WHEELBASE_RANGE_M: std::ops::RangeInclusive<f32> = 2.5..=9.0;
+/// The correction of the steering input from the measured wheel angle: how fast it grows per
+/// input of difference (1/s), and how large it can get.
+const TRIM_GAIN: f32 = 0.6;
+const TRIM_MAX: f32 = 0.1;
+/// The pipeline's steering limit: beyond it the correction cannot act and does not grow.
+const TRIM_HOLD_ABOVE: f32 = 0.5;
 const MIN_LOOKAHEAD_M: f32 = 7.0;
 const LOOKAHEAD_S: f32 = 1.1;
 /// Lateral acceleration the curve speed is planned with.
@@ -156,6 +163,8 @@ pub struct Observation {
     /// The player steered during this drive (see [`super::takeover`]), or in a live drive
     /// that could no longer be detected.
     pub manual_steering: bool,
+    /// Of the truck being driven, from its wheel geometry.
+    pub wheelbase_m: Option<f32>,
 }
 
 /// What the controller is doing while the supervisor is Active.
@@ -444,6 +453,8 @@ pub struct Pilot {
     /// Filtered measured acceleration (m/s²).
     accel: f32,
     steering: f32,
+    /// Added to the steering input where the wheels turn less, or more, than assumed.
+    trim: f32,
     /// Seconds the wheels have disagreed with, or ignored, the command.
     reversed_s: f32,
     ineffective_s: f32,
@@ -536,6 +547,7 @@ impl Pilot {
         self.last_speed = None;
         self.accel = 0.0;
         self.steering = 0.0;
+        self.trim = 0.0;
         self.reversed_s = 0.0;
         self.ineffective_s = 0.0;
         self.override_s = 0.0;
@@ -659,7 +671,11 @@ impl Pilot {
                 let h = o.heading_deg.to_radians();
                 let left = -dx * h.cos() + dz * h.sin();
                 let distance_sq = (dx * dx + dz * dz).max(1.0);
-                let wheel = (2.0 * WHEELBASE_M * left / distance_sq).atan().to_degrees();
+                let wheelbase = o
+                    .wheelbase_m
+                    .filter(|w| WHEELBASE_RANGE_M.contains(w))
+                    .unwrap_or(WHEELBASE_M);
+                let wheel = (2.0 * wheelbase * left / distance_sq).atan().to_degrees();
                 steering_target = (wheel / MAX_WHEEL_DEG).clamp(-1.0, 1.0);
 
                 // Speed: curves ahead and the end of the route.
@@ -742,6 +758,7 @@ impl Pilot {
         if o.manual_steering {
             // The steering is the player's, also while an emergency stop keeps braking.
             self.steering = 0.0;
+            self.trim = 0.0;
             steering = 0.0;
         }
 
@@ -898,11 +915,22 @@ impl Pilot {
             )
         ) {
             self.steering = 0.0;
-        } else {
-            let max_step = 0.6 * DT;
-            self.steering += (target - self.steering).clamp(-max_step, max_step);
+            self.trim = 0.0;
+            return 0.0;
         }
-        self.steering
+        let max_step = 0.6 * DT;
+        self.steering += (target - self.steering).clamp(-max_step, max_step);
+        // Only while moving and following the route: a standing truck turns its wheels
+        // slowly, and a stop must not wind the correction up.
+        if let Some(w) = wheel_deg
+            && speed > 1.0
+            && self.stop.is_none()
+            && self.steering.abs() < TRIM_HOLD_ABOVE
+        {
+            let short = self.steering - w / MAX_WHEEL_DEG;
+            self.trim = (self.trim + TRIM_GAIN * short * DT).clamp(-TRIM_MAX, TRIM_MAX);
+        }
+        self.steering + self.trim
     }
 }
 
@@ -917,6 +945,11 @@ mod tests {
         steering_sign: f32,
         wheel_gain: f32,
         power: f32,
+        /// The truck's own wheelbase and wheel angle at full input.
+        wheelbase: f32,
+        max_wheel_deg: f32,
+        /// Braking at full pedal (m/s²).
+        full_brake: f32,
     }
 
     impl Truck {
@@ -933,16 +966,30 @@ mod tests {
                 steering_sign: 1.0,
                 wheel_gain: 1.0,
                 power: 1.0,
+                wheelbase: WHEELBASE_M,
+                max_wheel_deg: MAX_WHEEL_DEG,
+                full_brake: 5.0,
             }
+        }
+
+        /// The Peterbilt 389 as measured in ATS (docs/phase-9.md): wheel geometry 6.5 m,
+        /// 6.3 m effective in the yaw rate, 40 degrees at full input, 10 m/s² at full brake.
+        fn peterbilt(x: f32, z: f32, heading_deg: f32) -> Self {
+            let mut truck = Self::at(x, z, heading_deg);
+            truck.o.wheelbase_m = Some(6.5);
+            truck.wheelbase = 6.3;
+            truck.max_wheel_deg = 40.0;
+            truck.full_brake = 10.0;
+            truck
         }
 
         fn apply(&mut self, r: ControlRequest) {
             let steering = r.steering.unwrap_or(0.0) * self.steering_sign;
-            let aimed = steering * MAX_WHEEL_DEG * self.wheel_gain;
+            let aimed = steering * self.max_wheel_deg * self.wheel_gain;
             self.wheel_deg += (aimed - self.wheel_deg) * (DT / 0.2);
-            let accel = r.throttle * 2.5 * self.power - r.brake * 5.0 - 0.05;
+            let accel = r.throttle * 2.5 * self.power - r.brake * self.full_brake - 0.05;
             let v = (self.o.speed_mps + accel * DT).max(0.0);
-            let yaw = v / WHEELBASE_M * self.wheel_deg.to_radians().tan();
+            let yaw = v / self.wheelbase * self.wheel_deg.to_radians().tan();
             self.o.heading_deg = wrap(self.o.heading_deg + (yaw * DT).to_degrees());
             let h = self.o.heading_deg.to_radians();
             self.o.x += -h.sin() * v * DT;
@@ -1060,6 +1107,10 @@ mod tests {
     /// Drives the lap from standstill with the steering limits of the real pipeline. `wheel`
     /// scales how far the truck turns for an input, `power` how strongly it accelerates.
     fn drive_lap(target_kmh: f32, wheel: f32, power: f32) -> (Pilot, Lap) {
+        drive_lap_with(target_kmh, wheel, power, Truck::at(0.0, 0.0, 0.0))
+    }
+
+    fn drive_lap_with(target_kmh: f32, wheel: f32, power: f32, mut truck: Truck) -> (Pilot, Lap) {
         let path = Path::driven(lap()).unwrap();
         let tight = path.clone();
         let mut p = Pilot::default();
@@ -1070,7 +1121,6 @@ mod tests {
             ..Settings::default()
         });
         p.set_path(Some(path));
-        let mut truck = Truck::at(0.0, 0.0, 0.0);
         truck.wheel_gain = wheel;
         truck.power = power;
         assert_eq!(p.engage_check(&truck.o), Ok(()));
@@ -1147,6 +1197,67 @@ mod tests {
             assert!(lap.steering_step <= 0.6 * DT + 1e-6, "{case}");
             assert!(lap.brakings <= 6, "{case}: braked {} times", lap.brakings);
         }
+    }
+
+    #[test]
+    fn keeps_a_measured_truck_on_the_recorded_line() {
+        for (target, wheel) in [(10.0, 1.0), (30.0, 1.0), (30.0, 0.8), (30.0, 1.2)] {
+            let case = format!("{target} km/h, wheel {wheel}");
+            let truck = Truck::peterbilt(0.0, 0.0, 0.0);
+            let (p, lap) = drive_lap_with(target, wheel, 1.0, truck);
+            assert_eq!(p.telemetry().stop, Some(Stop::Arrived), "{case}");
+            println!("{case}: worst offset {:.2} m", lap.worst_offset);
+            assert!(lap.worst_offset < 0.8, "{case}: {} m off", lap.worst_offset);
+        }
+    }
+
+    #[test]
+    fn a_measured_truck_comes_back_to_the_line_without_weaving() {
+        let mut p = pilot(30.0);
+        let mut truck = Truck::peterbilt(3.0, 0.0, 0.0);
+        let (mut past, mut late) = (0.0_f32, 0.0_f32);
+        for tick in 0..500 {
+            let r = p.step(&truck.o);
+            truck.apply(r);
+            past = past.min(truck.o.x);
+            if tick > 400 {
+                late = late.max(truck.o.x.abs());
+            }
+        }
+        assert!(past > -0.4, "{past} m past the line");
+        assert!(late < 0.2, "{late} m after sixteen seconds");
+    }
+
+    #[test]
+    fn an_implausible_wheelbase_is_not_used() {
+        let steering = |wheelbase_m| {
+            let mut p = pilot(30.0);
+            let mut o = Truck::at(2.0, 0.0, 0.0).o;
+            o.speed_mps = 3.0;
+            o.wheelbase_m = wheelbase_m;
+            p.step(&o).steering.unwrap()
+        };
+        let without = steering(None);
+        for bad in [0.0, 1.0, 40.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(steering(Some(bad)), without, "{bad}");
+        }
+        assert!(steering(Some(6.5)).abs() >= without.abs());
+    }
+
+    #[test]
+    fn the_steering_correction_is_bounded() {
+        let mut p = pilot(30.0);
+        let mut o = Truck::at(3.0, 0.0, 0.0).o;
+        o.speed_mps = 3.0;
+        // The wheels barely follow, whatever is commanded.
+        o.wheel_angle_deg = Some(1.0);
+        for _ in 0..25 {
+            let r = p.step(&o);
+            assert!((r.steering.unwrap() - p.steering).abs() <= TRIM_MAX + 1e-6);
+        }
+        assert!(p.trim.abs() > 0.0);
+        p.reset();
+        assert_eq!(p.trim, 0.0);
     }
 
     #[test]

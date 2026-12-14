@@ -786,7 +786,7 @@ export const en = {
   'testLap.open.offset':
     'Not a closed lap: the end runs beside the start line, not onto it. The truck would stop where the recording ends.',
   'testLap.tooTight':
-    'A curve is tighter than RoadPilot can steer (13 m). Record the lap with a wider line.',
+    'A curve is tighter than RoadPilot can steer (18 m). Record the lap with a wider line.',
   'testLap.use': 'Drive the recorded lap instead of the planned route',
   'testLap.toStart': 'Start line: {distance} m away. Stand within 8 m of it, facing along the lap.',
   'testLap.toLine':

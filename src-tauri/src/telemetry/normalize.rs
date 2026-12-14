@@ -95,47 +95,8 @@ fn vehicle(t: &proto::TruckState, c: &proto::TruckConfig) -> Vehicle {
             .map(|v| round1(v * MPS_TO_KMH)),
         brand: c.brand.clone(),
         model: c.name.clone(),
-        wheelbase_m: wheelbase_m(c),
+        wheelbase_m: crate::control::vehicle::wheelbase_m(c),
     }
-}
-
-/// Plausible range for a truck wheelbase in metres; anything else is treated as bad data.
-const WHEELBASE_RANGE_M: std::ops::RangeInclusive<f32> = 0.5..=30.0;
-
-/// Wheelbase from the truck configuration, calculated only here (the plugin sends raw wheel
-/// geometry). Distance along vehicle Z between the mean position of the steerable wheels and
-/// the mean position of the powered wheels that are not steerable (the drive axle group).
-///
-/// Returns `None` when the data is incomplete or invalid: wheels missing or truncated
-/// (`wheelCount` differs from the list length), any wheel without position, steerable or
-/// powered flag, non-finite positions, no steerable or no drive wheel, or an implausible
-/// result.
-fn wheelbase_m(c: &proto::TruckConfig) -> Option<f32> {
-    let wheels = c.wheels.as_ref()?;
-    if wheels.is_empty() || c.wheel_count? as usize != wheels.len() {
-        return None;
-    }
-    let (mut steer_sum, mut steer_n, mut drive_sum, mut drive_n) = (0.0_f64, 0_u32, 0.0_f64, 0_u32);
-    for wheel in wheels {
-        let (pos, steerable, powered) = (wheel.position_m?, wheel.steerable?, wheel.powered?);
-        if !pos.z.is_finite() {
-            return None;
-        }
-        if steerable {
-            steer_sum += f64::from(pos.z);
-            steer_n += 1;
-        } else if powered {
-            drive_sum += f64::from(pos.z);
-            drive_n += 1;
-        }
-    }
-    if steer_n == 0 || drive_n == 0 {
-        return None;
-    }
-    let wheelbase = (drive_sum / f64::from(drive_n) - steer_sum / f64::from(steer_n)).abs() as f32;
-    WHEELBASE_RANGE_M
-        .contains(&wheelbase)
-        .then(|| (wheelbase * 100.0).round() / 100.0)
 }
 
 /// SDK vehicle space (X right, Y up, Z backwards) -> forward / right / up.

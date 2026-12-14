@@ -16,7 +16,7 @@ export const TEST_LAP = {
   minLengthM: 200,
   maxPoints: 20_000,
   /** The tightest radius the pipeline's steering limit can follow, rounded up. */
-  minRadiusM: 13,
+  minRadiusM: 18,
   /** The controller engages this close to the lap (`ENGAGE_MAX_OFFSET_M`). */
   engageM: 8,
   /** Start and end may be this far apart and still be one loop (`MAX_CLOSE_M`). */

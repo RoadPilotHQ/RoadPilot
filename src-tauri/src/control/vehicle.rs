@@ -11,7 +11,7 @@
 
 use roadpilot_telemetry_client::qpc::{Stamp, TimingError};
 use roadpilot_telemetry_client::{
-    CURRENT_SCHEMA_VERSION, GameId, Placement, PluginState, TelemetryFrame,
+    CURRENT_SCHEMA_VERSION, GameId, Placement, PluginState, TelemetryFrame, TruckConfig,
 };
 
 /// Which frame a value comes from. Together these identify a frame uniquely and let a
@@ -103,6 +103,48 @@ pub struct VehicleState {
     pub gear: Option<i32>,
     pub parking_brake: Option<bool>,
     pub engine_enabled: Option<bool>,
+    /// Wheelbase in metres from the wheel geometry of the truck configuration.
+    pub wheelbase_m: Option<f32>,
+}
+
+/// Plausible range for a truck wheelbase in metres; anything else is treated as bad data.
+const WHEELBASE_RANGE_M: std::ops::RangeInclusive<f32> = 0.5..=30.0;
+
+/// Wheelbase from the truck configuration, calculated only here, for
+/// the dashboard and for control (the plugin sends raw wheel
+/// geometry). Distance along vehicle Z between the mean position of the steerable wheels and
+/// the mean position of the powered wheels that are not steerable (the drive axle group).
+///
+/// Returns `None` when the data is incomplete or invalid: wheels missing or truncated
+/// (`wheelCount` differs from the list length), any wheel without position, steerable or
+/// powered flag, non-finite positions, no steerable or no drive wheel, or an implausible
+/// result.
+pub fn wheelbase_m(c: &TruckConfig) -> Option<f32> {
+    let wheels = c.wheels.as_ref()?;
+    if wheels.is_empty() || c.wheel_count? as usize != wheels.len() {
+        return None;
+    }
+    let (mut steer_sum, mut steer_n, mut drive_sum, mut drive_n) = (0.0_f64, 0_u32, 0.0_f64, 0_u32);
+    for wheel in wheels {
+        let (pos, steerable, powered) = (wheel.position_m?, wheel.steerable?, wheel.powered?);
+        if !pos.z.is_finite() {
+            return None;
+        }
+        if steerable {
+            steer_sum += f64::from(pos.z);
+            steer_n += 1;
+        } else if powered {
+            drive_sum += f64::from(pos.z);
+            drive_n += 1;
+        }
+    }
+    if steer_n == 0 || drive_n == 0 {
+        return None;
+    }
+    let wheelbase = (drive_sum / f64::from(drive_n) - steer_sum / f64::from(steer_n)).abs() as f32;
+    WHEELBASE_RANGE_M
+        .contains(&wheelbase)
+        .then(|| (wheelbase * 100.0).round() / 100.0)
 }
 
 fn finite(value: Option<f32>) -> Option<f32> {
@@ -155,6 +197,7 @@ impl VehicleState {
             gear: truck.gear,
             parking_brake: truck.parking_brake,
             engine_enabled: truck.engine_enabled,
+            wheelbase_m: frame.truck_config.as_ref().and_then(wheelbase_m),
         })
     }
 }
@@ -270,6 +313,11 @@ mod tests {
         assert_eq!(s.gear, Some(11));
         assert_eq!(s.parking_brake, Some(false));
         assert_eq!(s.engine_enabled, Some(true));
+        assert!(
+            s.wheelbase_m.is_some_and(|w| (2.0..10.0).contains(&w)),
+            "{:?}",
+            s.wheelbase_m
+        );
     }
 
     #[test]
@@ -290,6 +338,7 @@ mod tests {
         assert_eq!(s.gear, None);
         assert_eq!(s.parking_brake, None);
         assert_eq!(s.engine_enabled, None);
+        assert_eq!(s.wheelbase_m, None);
     }
 
     #[test]

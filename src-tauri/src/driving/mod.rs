@@ -80,6 +80,7 @@ fn observation(state: &VehicleState) -> Observation {
         parking_brake: state.parking_brake == Some(true),
         gear: state.gear,
         manual_steering: false,
+        wheelbase_m: state.wheelbase_m,
     }
 }
 

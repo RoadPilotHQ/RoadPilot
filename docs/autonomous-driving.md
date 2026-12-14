@@ -2,7 +2,7 @@
 
 RoadPilot can steer, accelerate and brake a truck along a planned route through the RoadPilot Input plugin ([RoadPilot-SDK](https://github.com/RoadPilotHQ/RoadPilot-SDK)).
 
-**Status: one autonomous lap has been driven in ATS (2026-12-13, saved test-track lap, 10 km/h, verified by the user; [live-tests.md](live-tests.md)).** It is a single lap without measurements. Planned map routes, higher speeds and the takeover functions during a live drive are tested in simulation only or not reported as tested. Next: [Phase 8](phase-8-plan.md).
+**Status: one autonomous lap has been driven in ATS (2026-12-13, saved test-track lap, 10 km/h, verified by the user; [live-tests.md](live-tests.md)).** It is a single lap without measurements. Planned map routes, higher speeds and the takeover functions during a live drive are tested in simulation only or not reported as tested. The controller has changed since that lap and has not been driven again: [Phase 9](phase-9.md).
 
 Single player only. Multiplayer mods generally forbid autopilots.
 
@@ -52,7 +52,7 @@ The route planner leads from the truck to one destination, so it cannot plan a c
 
 **Standing truck.** ATS holds a standing truck in neutral by itself: the effective brake reads up to 100 % although no brake is pressed (seen in recorded ATS telemetry). Below 0.3 m/s the effective brake therefore counts as yours only if the brake input does too. In motion, or without a brake input signal, the effective brake counts as before.
 
-The recorded line is followed as it is (the lane offset does not apply) and the truck slows for curves. A recording with a position jump, reversing or less than 200 m is not saved; a curve under 13 m radius is flagged, as the steering limit cannot follow it.
+The recorded line is followed as it is (the lane offset does not apply) and the truck slows for curves. A recording with a position jump, reversing or less than 200 m is not saved; a curve under 18 m radius is flagged, as the steering limit cannot follow it.
 
 ## Throttle and acceleration
 
@@ -240,7 +240,7 @@ A closed test-track lap was driven live on 2026-12-13 ([live-tests.md](live-test
 
 ## Known gaps
 
-- The controller's truck values (wheelbase 4 m, 36° wheel angle at full input) are assumptions, not the calibrated vehicle profile.
+- The wheelbase comes from the truck's wheel geometry; the 40° wheel angle at full input was measured on one truck only ([Phase 9](phase-9.md)).
 - No lane data in the running application, so the lane offset must be chosen by hand and is wrong on roads of other widths. Sharp junction turns will likely leave the lane.
 - The route has no elevation; hills are not anticipated.
 - Wheel, gamepad and mouse takeover have not been tried with real devices (see Steering takeover).
