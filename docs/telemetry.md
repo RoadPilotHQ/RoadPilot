@@ -98,7 +98,16 @@ The bridge is newly implemented and **has not yet been verified live in ATS or E
 
 For the analysis of test drives, RoadPilot can write every telemetry frame and every control log record to a JSON Lines file. It is a diagnostic tool only: it reads the same frame channel as control, opens no other pipe, sends nothing to the game and changes no control decision or limit.
 
-**Activation:** only through the environment variable `ROADPILOT_TELEMETRY_RECORD`, whose value is the path of a new file. Without it (or with an empty value) nothing is recorded and no recorder thread exists. An existing file is never overwritten; recording is then disabled and the application runs normally. Example (PowerShell):
+**In the application:** **Driving → Diagnostic recorder**, below the autonomous driving card.
+
+1. Press _Start recording_. The card shows _Recording_, the running time, the number of telemetry frames and the file; every page shows **REC** in the top bar.
+2. Press _Stop and save_. The card shows the saved file and whether it is complete.
+
+Files are saved as `Documents\RoadPilot\recordings\roadpilot-YYYYMMDD-HHMMSSZ.jsonl` (time in UTC); an existing file is never overwritten. A recording needs no live output, no game and no route: without telemetry it says that no frame has arrived. Closing the RoadPilot window also saves it. A process that is killed (Task Manager, `Ctrl+C` in the `tauri dev` terminal, a rebuild by `tauri dev`) leaves a file without its `end` line. The route and settings in use are written again at the start of each recording.
+
+The recorder cannot drive: it has no access to arming, activation, live output or the input plugin. The control log and the controller each have one observer for the whole program run, which drops every record while nothing records; the control thread never waits for it.
+
+**At program start:** the environment variable `ROADPILOT_TELEMETRY_RECORD`, whose value is the path of a new file, starts a recording at once. It can be stopped in the application like any other. Example (PowerShell):
 
 ```
 $env:ROADPILOT_TELEMETRY_RECORD = "C:\RoadPilotLogs\drive-2026-11-13.jsonl"

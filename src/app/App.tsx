@@ -5,6 +5,9 @@ import { DashboardProvider, useDashboard } from '@/state/DashboardProvider'
 import type { DrivingBridge } from '@/backend/drivingSource'
 import { DrivingProvider } from '@/state/DrivingProvider'
 import type { ShortcutBridge } from '@/backend/shortcutSource'
+import type { RecorderBridge } from '@/backend/recorderSource'
+import { RecorderProvider } from '@/state/RecorderProvider'
+import { RecordingBadge } from '@/ui/diagnostics/RecordingBadge'
 import { EmergencyShortcutProvider } from '@/state/EmergencyShortcutProvider'
 import { EmergencyShortcutNotice } from '@/ui/emergency/EmergencyShortcutNotice'
 import { EmergencyStopButton } from '@/ui/emergency/EmergencyStopButton'
@@ -36,7 +39,12 @@ function Shell() {
           connection={connection}
           game={game}
           paused={paused}
-          action={<EmergencyStopButton className="emergency-stop" />}
+          action={
+            <>
+              <RecordingBadge />
+              <EmergencyStopButton className="emergency-stop" />
+            </>
+          }
         />
         <EmergencyStopNotice />
       </div>
@@ -59,6 +67,7 @@ export function App({
   navigationSource,
   drivingBridge,
   shortcutBridge,
+  recorderBridge,
 }: {
   source?: DashboardSource
   controlSource?: ControlSource
@@ -66,6 +75,7 @@ export function App({
   navigationSource?: NavigationSource
   drivingBridge?: DrivingBridge
   shortcutBridge?: ShortcutBridge
+  recorderBridge?: RecorderBridge
 }) {
   return (
     <I18nProvider>
@@ -77,7 +87,9 @@ export function App({
                 <VehicleProvider>
                   <TestLapProvider>
                     <DrivingProvider bridge={drivingBridge}>
-                      <Shell />
+                      <RecorderProvider bridge={recorderBridge}>
+                        <Shell />
+                      </RecorderProvider>
                     </DrivingProvider>
                   </TestLapProvider>
                 </VehicleProvider>

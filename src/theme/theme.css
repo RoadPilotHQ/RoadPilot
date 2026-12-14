@@ -2031,3 +2031,18 @@ button:focus-visible {
     order: 3;
   }
 }
+
+/* Diagnostic recorder */
+.recorder-state {
+  font-weight: 700;
+}
+
+.recorder-recording,
+.recording-badge {
+  color: #ff6b6b;
+}
+
+.recorder-path {
+  overflow-wrap: anywhere;
+  user-select: text;
+}

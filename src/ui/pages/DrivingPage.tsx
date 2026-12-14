@@ -6,6 +6,7 @@ import { SimulationCard } from '../driving/SimulationCard'
 import { VehicleProfileCard } from '../driving/VehicleProfileCard'
 import { OverviewCards } from '../dashboard/OverviewCards'
 import { AutonomyCard } from '../autonomy/AutonomyCard'
+import { RecorderCard } from '../diagnostics/RecorderCard'
 import { TruckView } from '../vehicle/TruckView'
 import { DataSourceBanner } from './pages'
 
@@ -23,6 +24,7 @@ export function DrivingPage() {
         </div>
         <div className="driving-side">
           <AutonomyCard />
+          <RecorderCard />
           <TruckView />
           <ControlPreview />
           <VehicleProfileCard />

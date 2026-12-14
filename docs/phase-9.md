@@ -87,4 +87,4 @@ On the closed test lap the controller now applies the brake up to seven times in
 ## Before the first drive with these changes
 
 1. The open tests M3 (stop from 10 km/h) and M5 (live output off after every end) of [Phase 8C](test-runs/phase-8c-safety-validation.md#open-manual-tests-in-ats).
-2. A short drive at 10 km/h on an empty, straight road, then a gentle curve, recorded with the [diagnostic recorder](telemetry.md#diagnostic-recording). Hands on the keyboard. The steering behaves differently from the lap of 2026-12-13: it turns further for the same route.
+2. A short drive at 10 km/h on an empty, straight road, then a gentle curve, recorded with the [diagnostic recorder](telemetry.md#diagnostic-recording) (**Driving → Diagnostic recorder**). Hands on the keyboard. The steering behaves differently from the lap of 2026-12-13: it turns further for the same route.

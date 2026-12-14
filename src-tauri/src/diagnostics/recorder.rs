@@ -3,10 +3,10 @@
 //!
 //! # Activation
 //!
-//! Only through the environment variable [`ENV_VAR`] (`ROADPILOT_TELEMETRY_RECORD`), whose
-//! value is the path of a new file. Without it, or with an empty value, no recorder exists:
-//! no thread, no queue, no file, and the control log has no observer. An existing file is
-//! never overwritten; recording is then disabled and the application runs as without it.
+//! By the player in the application (see [`super::session`]), or at program start through the
+//! environment variable [`ENV_VAR`] (`ROADPILOT_TELEMETRY_RECORD`), whose value is the path
+//! of a new file. While nothing records there is no recorder thread, queue or file. An
+//! existing file is never overwritten.
 //!
 //! # What is recorded (one JSON object per line, format version [`FORMAT_VERSION`])
 //!
@@ -185,6 +185,8 @@ struct Shared {
     queued: AtomicCounts,
     queue_full: AtomicCounts,
     rejected_after_stop: AtomicU64,
+    /// As counted by the writer, for the status while recording.
+    write_failed: AtomicU64,
     /// Pushes currently between their stop check and their `try_send`.
     in_flight: AtomicU64,
     stopping: AtomicBool,
@@ -271,6 +273,15 @@ impl Clock {
     fn unix_us(&self, at: Instant) -> i64 {
         (self.base_unix_us + i128::from(self.mono_us(at))) as i64
     }
+}
+
+/// A running recording so far.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Progress {
+    /// Telemetry frames queued for the file.
+    pub frames: u64,
+    /// Records lost to a full queue or a failed write.
+    pub lost: u64,
 }
 
 /// What a finished recording reports.
@@ -423,6 +434,7 @@ impl<W: Write> Writer<W> {
                     self.first_write_error = Some(error.to_string());
                 }
                 self.write_failed += lines.len() as u64;
+                self.shared.write_failed.store(self.write_failed, SeqCst);
             }
         }
     }
@@ -837,9 +849,17 @@ impl Recorder {
         })
     }
 
-    #[cfg(test)]
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
+    }
+
+    /// How far the recording has come. Never blocks.
+    pub fn progress(&self) -> Progress {
+        let shared = &self.sink.shared;
+        Progress {
+            frames: shared.queued.get().frames,
+            lost: shared.queue_full.get().total() + shared.write_failed.load(SeqCst),
+        }
     }
 
     /// The observer to give the control log.

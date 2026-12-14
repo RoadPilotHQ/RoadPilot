@@ -11,9 +11,11 @@ mod platform;
 mod telemetry;
 
 use control_app::{ABORT_GRACE, ControlSlot, SHUTDOWN_GRACE, STATUS_EVENT, ShutdownOutcome};
-use diagnostics::recorder::{FINISH_TIMEOUT, Recorder};
+use diagnostics::recorder::Recorder;
+use diagnostics::session::{self, RecorderControl};
 use driving::Driving;
 use emergency_shortcut::EmergencyShortcut;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, RunEvent, Runtime};
 use telemetry::engine::{self, FrameFeed, SharedUpdate, UpdateSink};
@@ -37,10 +39,6 @@ struct TelemetryState {
     task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     visualization_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
-
-/// The optional diagnostic telemetry recorder (see `diagnostics::recorder`). Present only when
-/// `ROADPILOT_TELEMETRY_RECORD` names a file.
-struct RecorderState(Mutex<Option<Recorder>>);
 
 /// Current telemetry state, so the frontend can render before the next event arrives.
 #[tauri::command]
@@ -77,6 +75,9 @@ fn register_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         driving_app::driving_monitor_mouse,
         emergency_shortcut::emergency_shortcut_status,
         emergency_shortcut::emergency_shortcut_set,
+        session::recorder_status,
+        session::recorder_start,
+        session::recorder_stop,
     ])
 }
 
@@ -93,13 +94,21 @@ pub fn run() {
             let feed = FrameFeed::new();
             // Diagnostics only, and only on request: records every frame and every control log
             // record. It reads the same frame channel as control and never talks to the game.
-            let mut recorder = Recorder::from_env();
-            if let Some(recorder) = recorder.as_mut()
-                && let Err(error) = recorder.observe_frames(feed.clone())
+            // Started and stopped by the player, or at once through the environment variable.
+            let folder = app
+                .path()
+                .document_dir()
+                .or_else(|_| app.path().app_data_dir())
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join("RoadPilot")
+                .join("recordings");
+            let recorder = RecorderControl::new(folder, feed.clone());
+            if let Some(requested) = Recorder::from_env()
+                && let Err(error) = recorder.adopt(requested)
             {
-                eprintln!("RoadPilot: telemetry recording cannot observe frames: {error}");
+                eprintln!("RoadPilot: telemetry recording: {error}");
             }
-            let observer = recorder.as_ref().map(Recorder::control_observer);
+            let observer = Some(recorder.control_observer());
             let task = tauri::async_runtime::spawn(engine::run(
                 TauriSink(app.handle().clone(), visualization),
                 latest.clone(),
@@ -112,9 +121,7 @@ pub fn run() {
             if let Err(error) = driving.steering.clone().spawn() {
                 eprintln!("RoadPilot: steering takeover detection not started: {error}");
             }
-            if let Some(recorder) = recorder.as_ref() {
-                driving.observe(recorder.drive_observer());
-            }
+            driving.observe(recorder.drive_observer());
             let control = ControlSlot::with_output(driving.output.clone());
             let emitter = app.handle().clone();
             if let Err(error) = control.start_observed(
@@ -145,7 +152,7 @@ pub fn run() {
                     driving_app::stop_driving(&app.state(), &app.state(), true).await;
                 });
             }));
-            app.manage(RecorderState(Mutex::new(recorder)));
+            app.manage(recorder);
 
             // Road maps (display only): nothing is loaded until the user selects a package.
             let map_emitter = app.handle().clone();
@@ -200,11 +207,8 @@ pub fn run() {
                 }
                 // Last: control has stopped and recorded its shutdown, so the recording can be
                 // written out completely and closed with its end record.
-                if let Some(state) = app.try_state::<RecorderState>()
-                    && let Ok(mut recorder) = state.0.lock()
-                    && let Some(recorder) = recorder.take()
-                {
-                    let _ = recorder.finish(FINISH_TIMEOUT);
+                if let Some(recorder) = app.try_state::<RecorderControl>() {
+                    recorder.finish_on_exit();
                 }
             }
         });
@@ -287,6 +291,32 @@ mod tests {
         }
         assert!(invoke(&webview, "telemetry_snapshot", json!({})).is_ok());
         shutdown(&app);
+    }
+
+    #[test]
+    fn recording_needs_no_live_output_and_changes_nothing_about_control() {
+        let (app, webview) = app();
+        let folder = std::env::temp_dir().join("roadpilot-ipc-recorder");
+        let _ = std::fs::remove_dir_all(&folder);
+        let driving = Driving::default();
+        app.manage(driving.clone());
+        app.manage(RecorderControl::new(folder.clone(), FrameFeed::new()));
+        let control = || invoke(&webview, "control_status", json!({})).unwrap()["state"].clone();
+        let before = control();
+
+        let started = invoke(&webview, "recorder_start", json!({})).unwrap();
+        assert_eq!(started["state"], "recording");
+        assert!(invoke(&webview, "recorder_start", json!({})).is_err());
+        assert_eq!(control(), before);
+        let stopped = invoke(&webview, "recorder_stop", json!({})).unwrap();
+        assert_eq!(stopped["state"], "idle");
+        assert_eq!(stopped["last"]["complete"], true);
+        assert!(std::path::Path::new(stopped["last"]["path"].as_str().unwrap()).is_file());
+        assert_eq!(control(), before);
+        assert!(!driving.output.is_live());
+        assert_eq!(driving.output.written(), 0);
+        shutdown(&app);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

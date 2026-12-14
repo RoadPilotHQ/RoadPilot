@@ -7,6 +7,7 @@ import type { NavigationSource } from '@/backend/navigationSource'
 import type { DrivingBridge } from '@/backend/drivingSource'
 import type { ControlSource } from '@/backend/controlSource'
 import type { ShortcutBridge } from '@/backend/shortcutSource'
+import type { RecorderBridge } from '@/backend/recorderSource'
 import { update } from './telemetryFixtures'
 
 /** Renders the app with a telemetry source driven by synthetic test updates. */
@@ -16,12 +17,14 @@ export function renderLiveApp({
   drivingBridge,
   controlSource,
   shortcutBridge,
+  recorderBridge,
 }: {
   mapSource?: MapSource
   navigationSource?: NavigationSource
   drivingBridge?: DrivingBridge
   controlSource?: ControlSource
   shortcutBridge?: ShortcutBridge
+  recorderBridge?: RecorderBridge
 } = {}) {
   let handler: ((u: TelemetryUpdate) => void) | null = null
   const bridge: TelemetryBridge = {
@@ -39,6 +42,7 @@ export function renderLiveApp({
       drivingBridge={drivingBridge}
       controlSource={controlSource}
       shortcutBridge={shortcutBridge}
+      recorderBridge={recorderBridge}
     />,
   )
   const send = async (overrides: Partial<TelemetryUpdate>) => {
