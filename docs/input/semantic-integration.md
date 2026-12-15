@@ -137,13 +137,27 @@ game ever showed the steering. Repeat the run at least twice; use a rate only if
 (25 %), and set it in `ROADPILOT_STEERING_TURN_RATE` only then. The tool never fills in a
 value: without a clean measurement the rate stays `null`.
 
+## Install error of 2026-12-15: `cannot open \\.\pipe\roadpilot-input-v3`
+
+ATS loaded both plugins and logged `ready, waiting for pipe client`, but the measuring tool
+found no `roadpilot-input-v3`. The installed `roadpilot-input-semantic.dll` was the **test
+build** (`build\test-plugin`, which then had the same file name): its strings name
+`roadpilot-input-test-v3` and its time stamp matches that file, not `build\Release`. The log
+line was true for that pipe, and the plugin logged "ready" as soon as its thread started, not
+when a pipe existed. RoadPilot-SDK `e81df6e` fixes both: test DLLs are named `*-TEST-ONLY.dll`,
+and "ready" needs the pipe. The installed DLL has to be replaced from `build\Release` by the
+player.
+
 ## Next: measure, then drive
 
 Both steps send real inputs and are done by the player, never automatically.
 
 1. **Install.** Close ATS. Copy `roadpilot-input-semantic.dll` (RoadPilot-SDK
    `build\Release`) to `<ATS>\bin\win_x64\plugins\`. Delete `roadpilot-semantic-proto.dll`
-   there: it is the old prototype.
+   there: it is the old prototype. Never copy from `build\test-plugin`: those are test builds
+   (`*-TEST-ONLY.dll`) on test pipes. Check the ATS log after the start: it must contain
+   `listening on \\.\pipe\roadpilot-input-v3` for the semantical plugin (and `-v1` for the
+   generic one). `cannot create pipe` or `TEST BUILD` means no client can connect.
 2. **Measure.** Start ATS, truck standing, parking brake on, neutral gear. Start RoadPilot
    without the variables, live output off, and start the diagnostic recording. Run
    `roadpilot-input-measure steering`, switch to the game, then stop the recording.
