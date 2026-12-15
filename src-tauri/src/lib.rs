@@ -118,7 +118,8 @@ pub fn run() {
 
             // The control runtime. If it cannot start, the application still runs and
             // reports control as unavailable; nothing is ever encoded in that case.
-            let driving = Driving::with_input(InputMethod::from_env());
+            let (method, source) = InputMethod::from_env();
+            let driving = Driving::with_selection(method, source);
             if let Err(error) = driving.steering.clone().spawn() {
                 eprintln!("RoadPilot: steering takeover detection not started: {error}");
             }

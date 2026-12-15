@@ -67,6 +67,12 @@ pub struct InputStatus {
     turn_rate_deg_per_s: Option<u16>,
     /// Semantic only: the speed the wheel speed allows (km/h).
     speed_cap_kmh: Option<f32>,
+    /// Where the choice came from: `environment`, `default` or `invalid`.
+    source: &'static str,
+    /// The protocol version of the messages written.
+    protocol: u16,
+    /// The pipe of the plugin.
+    pipe: &'static str,
 }
 
 fn input_status(driving: &Driving) -> InputStatus {
@@ -77,6 +83,9 @@ fn input_status(driving: &Driving) -> InputStatus {
         speed_cap_kmh: method.turn_rate().map(|rate| {
             speed_cap_for(crate::driving::rate_steering::MAX_COMMAND * f32::from(rate)) * 3.6
         }),
+        source: driving.input_source.code(),
+        protocol: method.protocol(),
+        pipe: method.pipe(),
     }
 }
 

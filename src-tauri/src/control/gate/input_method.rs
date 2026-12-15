@@ -17,31 +17,75 @@ pub enum InputMethod {
     Generic,
     /// `roadpilot-input-semantic.dll`: no setup in the game; steering turns the wheel.
     Semantic { turn_rate: Option<u16> },
+    /// `ROADPILOT_INPUT` holds a value that names no plugin. Nothing is written to any plugin
+    /// and no drive starts: a typo must not quietly give the other plugin.
+    Rejected,
+}
+
+/// Where the choice of the plugin came from.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum InputSource {
+    /// `ROADPILOT_INPUT` was set and names a plugin.
+    Environment,
+    /// `ROADPILOT_INPUT` is not set (or empty): the default, the generic plugin.
+    #[default]
+    Default,
+    /// `ROADPILOT_INPUT` was set to something that names no plugin.
+    Invalid,
+}
+
+impl InputSource {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Environment => "environment",
+            Self::Default => "default",
+            Self::Invalid => "invalid",
+        }
+    }
 }
 
 impl InputMethod {
-    fn parse(value: Option<&str>, turn_rate: Option<&str>) -> Self {
+    fn parse(value: Option<&str>, turn_rate: Option<&str>) -> (Self, InputSource) {
         match value {
-            Some("semantic") => Self::Semantic {
-                turn_rate: turn_rate
-                    .and_then(|r| r.parse().ok())
-                    .filter(|r| TURN_RATES.contains(r)),
-            },
-            None | Some("" | "generic") => Self::Generic,
-            Some(other) => {
-                eprintln!("[roadpilot-input] unknown {ENV_VAR} '{other}', using generic");
-                Self::Generic
-            }
+            Some("semantic") => (
+                Self::Semantic {
+                    turn_rate: turn_rate
+                        .and_then(|r| r.parse().ok())
+                        .filter(|r| TURN_RATES.contains(r)),
+                },
+                InputSource::Environment,
+            ),
+            Some("generic") => (Self::Generic, InputSource::Environment),
+            None | Some("") => (Self::Generic, InputSource::Default),
+            Some(_) => (Self::Rejected, InputSource::Invalid),
         }
     }
 
-    pub fn from_env() -> Self {
-        let method = Self::parse(
-            std::env::var(ENV_VAR).ok().as_deref(),
+    /// The plugin the environment asks for, and where that came from. Written to the log at
+    /// once, so that the choice can be read there, and shown on the Driving page.
+    pub fn from_env() -> (Self, InputSource) {
+        let value = std::env::var(ENV_VAR).ok();
+        let (method, source) = Self::parse(
+            value.as_deref(),
             std::env::var(TURN_RATE_ENV_VAR).ok().as_deref(),
         );
-        eprintln!("[roadpilot-input] input method: {method:?}");
-        method
+        eprintln!(
+            "[roadpilot-input] {ENV_VAR}={:?}, {TURN_RATE_ENV_VAR}={:?}: {method:?} (source: {}, pipe {}, protocol {})",
+            value,
+            std::env::var(TURN_RATE_ENV_VAR).ok(),
+            source.code(),
+            method.pipe(),
+            method.protocol(),
+        );
+        (method, source)
+    }
+
+    /// The protocol version of the messages written for this plugin.
+    pub fn protocol(self) -> u16 {
+        match self {
+            Self::Semantic { .. } => 3,
+            Self::Generic | Self::Rejected => 2,
+        }
     }
 
     /// Names the method in a diagnostic recording, so that a recording shows which plugin the
@@ -50,6 +94,7 @@ impl InputMethod {
         match self {
             Self::Generic => "generic",
             Self::Semantic { .. } => "semantic",
+            Self::Rejected => "rejected",
         }
     }
 
@@ -57,15 +102,17 @@ impl InputMethod {
     pub fn turn_rate(self) -> Option<u16> {
         match self {
             Self::Semantic { turn_rate } => turn_rate,
-            Self::Generic => None,
+            Self::Generic | Self::Rejected => None,
         }
     }
 
     /// The plugin's pipe (RoadPilot-SDK, docs/PROTOCOL.md).
-    pub(super) fn pipe(self) -> &'static str {
+    pub fn pipe(self) -> &'static str {
         match self {
             Self::Generic => r"\\.\pipe\roadpilot-input-v1",
             Self::Semantic { .. } => r"\\.\pipe\roadpilot-input-v3",
+            // Never written to; the generic name only keeps the type total.
+            Self::Rejected => r"\\.\pipe\roadpilot-input-rejected",
         }
     }
 }
@@ -76,13 +123,69 @@ mod tests {
 
     #[test]
     fn only_the_exact_word_selects_the_semantical_plugin() {
-        let method = |value| InputMethod::parse(value, None);
+        let method = |value| InputMethod::parse(value, None).0;
         assert_eq!(method(None), InputMethod::Generic);
         assert_eq!(method(Some("generic")), InputMethod::Generic);
-        assert_eq!(method(Some("Semantic")), InputMethod::Generic);
         let semantic = InputMethod::Semantic { turn_rate: None };
         assert_eq!(method(Some("semantic")), semantic);
         assert_ne!(InputMethod::Generic.pipe(), semantic.pipe());
+    }
+
+    #[test]
+    fn the_generic_plugin_never_replaces_a_semantical_request_unnoticed() {
+        // Anything that is not exactly the word names no plugin: nothing is written, no drive
+        // starts, and the source says why. Capitals, spaces and quotes are the usual slips.
+        for value in [
+            "Semantic",
+            "SEMANTIC",
+            " semantic",
+            "semantic ",
+            "\"semantic\"",
+            "semantical",
+            "v3",
+            "1",
+        ] {
+            let (method, source) = InputMethod::parse(Some(value), Some("18"));
+            assert_eq!(method, InputMethod::Rejected, "{value:?}");
+            assert_eq!(source, InputSource::Invalid, "{value:?}");
+            assert_eq!(method.turn_rate(), None);
+        }
+    }
+
+    #[test]
+    fn the_source_and_the_protocol_name_what_was_selected() {
+        let parsed = |value| InputMethod::parse(value, Some("18"));
+        assert_eq!(parsed(None), (InputMethod::Generic, InputSource::Default));
+        assert_eq!(
+            parsed(Some("")),
+            (InputMethod::Generic, InputSource::Default)
+        );
+        assert_eq!(
+            parsed(Some("generic")),
+            (InputMethod::Generic, InputSource::Environment)
+        );
+        assert_eq!(
+            parsed(Some("semantic")),
+            (
+                InputMethod::Semantic {
+                    turn_rate: Some(18)
+                },
+                InputSource::Environment
+            )
+        );
+        // Each plugin has its own pipe and protocol; the pairs never mix.
+        let semantic = InputMethod::Semantic {
+            turn_rate: Some(18),
+        };
+        assert_eq!(
+            (InputMethod::Generic.protocol(), InputMethod::Generic.pipe()),
+            (2, r"\\.\pipe\roadpilot-input-v1")
+        );
+        assert_eq!(
+            (semantic.protocol(), semantic.pipe()),
+            (3, r"\\.\pipe\roadpilot-input-v3")
+        );
+        assert_eq!(InputMethod::Rejected.code(), "rejected");
     }
 
     #[test]
@@ -109,7 +212,7 @@ mod tests {
             ("fast", None),
         ] {
             assert_eq!(
-                InputMethod::parse(Some("semantic"), Some(text)),
+                InputMethod::parse(Some("semantic"), Some(text)).0,
                 InputMethod::Semantic {
                     turn_rate: expected
                 },

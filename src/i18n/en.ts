@@ -766,6 +766,12 @@ export const en = {
   'autonomy.input.generic': 'Input: generic plugin. It needs a controller bound in the game.',
   'autonomy.input.semantic':
     'Input: semantic plugin, no setup in the game. Wheel turn rate {rate} deg/s per unit; the speed is limited to {cap} km/h so that the wheel can follow.',
+  'autonomy.input.rejected':
+    'Input: ROADPILOT_INPUT names no plugin (only "semantic" or "generic" are valid): no drive will start. Close RoadPilot and start it again with the right value.',
+  'autonomy.input.detail': 'Selected {source}; protocol {protocol}; pipe {pipe}.',
+  'autonomy.input.source.environment': 'by ROADPILOT_INPUT',
+  'autonomy.input.source.default': 'by default, ROADPILOT_INPUT is not set',
+  'autonomy.input.source.invalid': 'from an invalid ROADPILOT_INPUT',
   'autonomy.input.semanticUnmeasured':
     'Input: semantic plugin, but no turn rate is set: no drive will start.',
   'autonomy.unverified':
@@ -890,6 +896,10 @@ export const en = {
   'autonomy.stopReason.takeoverNotReady':
     'Not every steering input has been detected with the game in front: tap A and D there.',
   'autonomy.stopReason.steeringHeld': 'A steering key or stick is still held. Let go of it.',
+  'autonomy.stopReason.noForwardGear': 'No forward gear is engaged. Engage a gear and start again.',
+  'autonomy.stopReason.engineOff': 'The engine is off. Start the engine and start again.',
+  'autonomy.stopReason.inputNotSelected':
+    'ROADPILOT_INPUT names no input plugin, so no drive starts. Close RoadPilot and start it again with ROADPILOT_INPUT=semantic or generic.',
   'autonomy.stopReason.arrived': 'Destination reached.',
   'autonomy.stopReason.requested': 'Stop requested.',
   'autonomy.stopReason.emergency': 'Emergency stop.',

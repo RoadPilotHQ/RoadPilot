@@ -101,6 +101,8 @@ pub struct VehicleState {
     pub yaw_rate_rps: Option<f32>,
     /// >0 forward, 0 neutral, <0 reverse. `truck.gear`.
     pub gear: Option<i32>,
+    /// The gear on the dashboard (an automatic shows its drive gear while standing). `truck.displayedGear`.
+    pub displayed_gear: Option<i32>,
     pub parking_brake: Option<bool>,
     pub engine_enabled: Option<bool>,
     /// Wheelbase in metres from the wheel geometry of the truck configuration.
@@ -195,6 +197,7 @@ impl VehicleState {
             brake_input: finite(inputs.brake_input),
             yaw_rate_rps: finite(motion.local_angular_velocity_rps.map(|v| v.y)),
             gear: truck.gear,
+            displayed_gear: truck.displayed_gear,
             parking_brake: truck.parking_brake,
             engine_enabled: truck.engine_enabled,
             wheelbase_m: frame.truck_config.as_ref().and_then(wheelbase_m),

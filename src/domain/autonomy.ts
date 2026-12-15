@@ -24,6 +24,9 @@ export type StopCode =
   | 'steeringNotMeasured'
   | 'takeoverNotReady'
   | 'steeringHeld'
+  | 'noForwardGear'
+  | 'engineOff'
+  | 'inputNotSelected'
   | 'arrived'
   | 'requested'
   | 'emergency'
@@ -69,11 +72,15 @@ export interface EmergencyRecord {
 
 /** The input plugin written to (fixed for the run of the application) and what follows from it. */
 export interface InputStatus {
-  method: 'generic' | 'semantic'
+  method: 'generic' | 'semantic' | 'rejected'
   /** Semantic only: degrees per second at a value of 1, as configured. */
   turnRateDegPerS: number | null
   /** Semantic only: the speed the wheel speed allows. */
   speedCapKmh: number | null
+  /** Where the choice came from: ROADPILOT_INPUT set, not set (default) or unusable. */
+  source: 'environment' | 'default' | 'invalid'
+  protocol: number
+  pipe: string
 }
 
 export interface DrivingStatus {

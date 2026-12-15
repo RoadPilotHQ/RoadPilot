@@ -92,7 +92,14 @@ export function AutonomyCard() {
                   rate: f.number(status.input.turnRateDegPerS),
                   cap: f.number(Math.floor(status.input.speedCapKmh ?? 0)),
                 })
-            : f.t('autonomy.input.generic')}
+            : status.input.method === 'rejected'
+              ? f.t('autonomy.input.rejected')
+              : f.t('autonomy.input.generic')}{' '}
+          {f.t('autonomy.input.detail', {
+            source: f.t(`autonomy.input.source.${status.input.source}`),
+            protocol: f.number(status.input.protocol),
+            pipe: status.input.pipe,
+          })}
         </p>
       )}
 

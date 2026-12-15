@@ -232,6 +232,12 @@ pub enum Stop {
     TakeoverNotReady,
     /// Only refuses a start: a steering key or stick is still held.
     SteeringHeld,
+    /// Only refuses a start: the gearbox is in neutral (no gear selected or shown).
+    NoForwardGear,
+    /// Only refuses a start: the engine is off.
+    EngineOff,
+    /// Only refuses a start: `ROADPILOT_INPUT` names no input plugin.
+    InputNotSelected,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]

@@ -14,7 +14,7 @@ pub mod takeover;
 pub mod vehicle_model;
 
 use crate::control::command::ControlRequest;
-use crate::control::gate::input_method::{InputMethod, TURN_RATES};
+use crate::control::gate::input_method::{InputMethod, InputSource, TURN_RATES};
 use crate::control::gate::live::OutputSwitch;
 use crate::control::sender::RequestSource;
 use crate::control::status::{ControlStatus, FreshnessCode, StateCode};
@@ -88,6 +88,30 @@ fn observation(state: &VehicleState) -> Observation {
         manual_steering: false,
         wheelbase_m: state.wheelbase_m,
     }
+}
+
+/// What keeps a drive from starting in this gearbox and engine state, if anything.
+///
+/// A truck on an automatic reports `gear` 0 while it stands in drive and nothing asks for
+/// power: the recordings of 2026-12-15 (120522Z) show `gear` 0 with `displayedGear` 5 standing,
+/// and the same truck in gear 5 as soon as the throttle came, without any shifting by the
+/// player. So `gear` 0 alone is not neutral; neutral is `gear` 0 and nothing displayed. No gear
+/// is ever selected by RoadPilot.
+fn start_gear_check(state: &VehicleState) -> Option<Stop> {
+    let (Some(gear), Some(running)) = (state.gear, state.engine_enabled) else {
+        return Some(Stop::SignalsMissing);
+    };
+    if !running {
+        return Some(Stop::EngineOff);
+    }
+    let displayed = state.displayed_gear.unwrap_or(0);
+    if gear < 0 || displayed < 0 {
+        return Some(Stop::Reversing);
+    }
+    if gear == 0 && displayed == 0 {
+        return Some(Stop::NoForwardGear);
+    }
+    None
 }
 
 /// Whether the game reports everything the live checks compare the truck with. Without one of
@@ -176,6 +200,12 @@ pub enum DriveRecord {
         input: &'static str,
         /// Degrees per second at a value of 1, as configured for the semantical plugin.
         turn_rate_deg_per_s: Option<u16>,
+        /// Where the choice came from: `environment`, `default` or `invalid`.
+        input_source: &'static str,
+        /// The protocol version of the messages written.
+        protocol: u16,
+        /// The pipe of the plugin.
+        pipe: &'static str,
     },
     /// An activation the controller refused.
     Refused {
@@ -210,6 +240,8 @@ pub type DriveObserver = Arc<dyn Fn(DriveRecord) + Send + Sync>;
 pub struct Driving {
     pilot: Arc<Mutex<Pilot>>,
     pub output: Arc<OutputSwitch>,
+    /// Where the choice of the input plugin came from.
+    pub input_source: InputSource,
     pub steering: Arc<SteeringMonitor>,
     pub interface: Arc<InterfaceWatch>,
     /// When an emergency stop last braked.
@@ -224,8 +256,14 @@ pub struct Driving {
 impl Driving {
     /// Drives through the given input plugin.
     pub fn with_input(method: InputMethod) -> Self {
+        Self::with_selection(method, InputSource::Default)
+    }
+
+    /// Drives through the given input plugin, chosen from `source`.
+    pub fn with_selection(method: InputMethod, source: InputSource) -> Self {
         Self {
             output: Arc::new(OutputSwitch::new(method)),
+            input_source: source,
             ..Self::default()
         }
     }
@@ -424,7 +462,7 @@ impl RequestSource for Source {
             };
             let request = pilot.step(&observed);
             match self.driving.output.method() {
-                InputMethod::Generic => request,
+                InputMethod::Generic | InputMethod::Rejected => request,
                 InputMethod::Semantic { turn_rate } => self.rate.convert(
                     &mut pilot,
                     request,
@@ -457,10 +495,14 @@ impl RequestSource for Source {
             Some(Stop::JustStopped)
         } else if !self.driving.interface.alive(Instant::now()) {
             Some(Stop::InterfaceSilent)
+        } else if self.driving.output.method() == InputMethod::Rejected {
+            Some(Stop::InputNotSelected)
         } else if !self.driving.output_selected() {
             Some(Stop::LiveOutputOff)
         } else if !reports_driver_signals(state) {
             Some(Stop::SignalsMissing)
+        } else if let Some(reason) = start_gear_check(state) {
+            Some(reason)
         } else if self.driving.output.method() == (InputMethod::Semantic { turn_rate: None }) {
             Some(Stop::SteeringNotMeasured)
         } else if !steering.ready(Instant::now()) {
@@ -498,6 +540,9 @@ impl RequestSource for Source {
             live: self.driving.output.is_live(),
             input: method.code(),
             turn_rate_deg_per_s: method.turn_rate(),
+            input_source: self.driving.input_source.code(),
+            protocol: method.protocol(),
+            pipe: method.pipe(),
         });
     }
 
@@ -579,8 +624,16 @@ mod tests {
         }
 
         fn observed(pipe: &'static str, observer: Option<Arc<dyn LogObserver>>) -> Self {
+            Self::observed_as(pipe, observer, InputMethod::Generic)
+        }
+
+        fn observed_as(
+            pipe: &'static str,
+            observer: Option<Arc<dyn LogObserver>>,
+            method: InputMethod,
+        ) -> Self {
             assert!(pipe.starts_with(r"\\.\pipe\roadpilot-test-"));
-            let driving = Driving::default();
+            let driving = Driving::with_input(method);
             driving.interface.beat(Instant::now());
             driving.pilot().set_settings(pilot::Settings {
                 target_mps: 4.0,
@@ -1097,6 +1150,7 @@ mod tests {
     /// What one message on the pipe commands (input protocol version 1 or 2).
     #[derive(Clone, Copy, Debug, PartialEq)]
     struct Wire {
+        version: u16,
         enabled: bool,
         steering_enabled: bool,
         throttle: f32,
@@ -1110,6 +1164,7 @@ mod tests {
                 .map_or(0.0, |b| f32::from_le_bytes(b.try_into().unwrap()))
         };
         Wire {
+            version: u16::from_le_bytes([m[4], m[5]]),
             enabled: m[6] == 1,
             steering_enabled: m[7] & 1 == 1,
             throttle: f(8),
@@ -1129,17 +1184,29 @@ mod tests {
         name: &'static str,
         before: impl FnOnce(&SteeringMonitor),
     ) -> (NamedPipeServer, Rig) {
+        live_as(name, InputMethod::Generic, 2.5, |_| {}, before)
+    }
+
+    /// Like [`live_with`], through the given input plugin.
+    fn live_as(
+        name: &'static str,
+        method: InputMethod,
+        lane_offset_m: f32,
+        alter: fn(&mut TelemetryFrame),
+        before: impl FnOnce(&SteeringMonitor),
+    ) -> (NamedPipeServer, Rig) {
         let server = ServerOptions::new()
             .pipe_mode(PipeMode::Message)
             .access_outbound(false)
             .in_buffer_size(1 << 20)
             .create(name)
             .unwrap();
-        let mut rig = Rig::with_pipe(name);
+        let mut rig = Rig::observed_as(name, None, method);
+        rig.alter = alter;
         // Off the route line, so that the controller has something to steer.
         rig.driving.pilot().set_settings(pilot::Settings {
             target_mps: 4.0,
-            lane_offset_m: 2.5,
+            lane_offset_m,
             ..pilot::Settings::default()
         });
         prove(&rig.driving.steering);
@@ -1149,7 +1216,12 @@ mod tests {
         assert!(rig.command(Command::Arm));
         assert!(rig.command(Command::Activate));
         rig.run(1_500);
-        assert_eq!(rig.core.state(), State::Active);
+        assert_eq!(
+            rig.core.state(),
+            State::Active,
+            "{:?}",
+            rig.driving.pilot().telemetry().stop
+        );
         (server, rig)
     }
 
@@ -1958,5 +2030,221 @@ mod tests {
             .set_path(pilot::Path::new([[110.0, -50.0], [-300.0, -50.0]]));
         assert!(rig.command(Command::Activate));
         assert_eq!(rig.driving.pilot().refusal, None);
+    }
+
+    /// The truck as a game reports it standing in the given gearbox state.
+    fn standing_in(
+        gear: Option<i32>,
+        displayed: Option<i32>,
+        engine: Option<bool>,
+    ) -> VehicleState {
+        let mut state = standing_state();
+        (state.gear, state.displayed_gear, state.engine_enabled) = (gear, displayed, engine);
+        state
+    }
+
+    fn refused_with(state: &VehicleState) -> Option<Stop> {
+        let driving = on_a_route();
+        let mut source = driving.source();
+        driving.output.set_live(true);
+        prove(&driving.steering);
+        let starts = source.may_activate(state);
+        let refusal = driving.pilot().refusal;
+        assert_eq!(starts, refusal.is_none(), "{refusal:?}");
+        refusal
+    }
+
+    #[test]
+    fn neutral_and_reverse_and_a_stopped_engine_and_the_parking_brake_prevent_the_start() {
+        // Neutral: nothing selected and nothing shown.
+        for displayed in [Some(0), None] {
+            assert_eq!(
+                refused_with(&standing_in(Some(0), displayed, Some(true))),
+                Some(Stop::NoForwardGear)
+            );
+        }
+        // Reverse, selected or shown.
+        for (gear, displayed) in [(-1, 0), (0, -1), (-1, -1)] {
+            assert_eq!(
+                refused_with(&standing_in(Some(gear), Some(displayed), Some(true))),
+                Some(Stop::Reversing),
+                "{gear} {displayed}"
+            );
+        }
+        assert_eq!(
+            refused_with(&standing_in(Some(5), Some(5), Some(false))),
+            Some(Stop::EngineOff)
+        );
+        // Not reported: no guess.
+        for state in [
+            standing_in(None, Some(5), Some(true)),
+            standing_in(Some(5), Some(5), None),
+        ] {
+            assert_eq!(refused_with(&state), Some(Stop::SignalsMissing));
+        }
+        let mut braked = standing_in(Some(5), Some(5), Some(true));
+        braked.parking_brake = Some(true);
+        assert_eq!(refused_with(&braked), Some(Stop::ParkingBrake));
+    }
+
+    #[test]
+    fn a_forward_gear_allows_the_start_also_an_automatic_standing_in_drive() {
+        // A selected forward gear, and the automatic that reports gear 0 and displays its
+        // drive gear while it stands (as in the recordings of 2026-12-15).
+        for (gear, displayed) in [(5, Some(5)), (1, None), (0, Some(5))] {
+            assert_eq!(
+                refused_with(&standing_in(Some(gear), displayed, Some(true))),
+                None,
+                "{gear} {displayed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_choice_that_names_no_plugin_starts_no_drive_and_is_not_the_generic_plugin() {
+        let driving = Driving::with_selection(InputMethod::Rejected, InputSource::Invalid);
+        driving.interface.beat(Instant::now());
+        driving
+            .pilot()
+            .set_path(pilot::Path::new([[0.0, 0.0], [0.0, -500.0]]));
+        driving.output.set_live(true);
+        prove(&driving.steering);
+        let mut source = driving.source();
+        assert!(!source.may_activate(&standing_state()));
+        assert_eq!(driving.pilot().refusal, Some(Stop::InputNotSelected));
+        assert_ne!(driving.output.method(), InputMethod::Generic);
+        assert_eq!(driving.output.method().code(), "rejected");
+    }
+
+    #[test]
+    fn a_recording_states_the_selection_the_protocol_and_the_pipe() {
+        for (method, source, code, protocol, pipe) in [
+            (
+                InputMethod::Semantic {
+                    turn_rate: Some(18),
+                },
+                InputSource::Environment,
+                "semantic",
+                3,
+                r"\\.\pipe\roadpilot-input-v3",
+            ),
+            (
+                InputMethod::Generic,
+                InputSource::Default,
+                "generic",
+                2,
+                r"\\.\pipe\roadpilot-input-v1",
+            ),
+        ] {
+            let driving = Driving::with_selection(method, source);
+            driving.interface.beat(Instant::now());
+            driving
+                .pilot()
+                .set_path(pilot::Path::new([[0.0, 0.0], [0.0, -500.0]]));
+            let records = Arc::new(Mutex::new(Vec::new()));
+            let seen = records.clone();
+            driving.observe(Arc::new(move |r| seen.lock().unwrap().push(r)));
+            driving.source().activated();
+            let started = serde_json::to_value(&records.lock().unwrap()[0]).unwrap();
+            assert_eq!(started["event"], "started");
+            assert_eq!(started["input"], code);
+            assert_eq!(started["inputSource"], source.code());
+            assert_eq!(started["protocol"], protocol);
+            assert_eq!(started["pipe"], pipe);
+        }
+    }
+
+    const SEMANTIC_18: InputMethod = InputMethod::Semantic {
+        turn_rate: Some(18),
+    };
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_semantical_drive_writes_protocol_3_and_its_throttle_reaches_the_plugin() {
+        let (mut server, rig) = live_as(
+            r"\\.\pipe\roadpilot-test-semantic-throttle",
+            SEMANTIC_18,
+            0.0,
+            // Below the speed the wheel speed allows, so that it is the throttle that is asked;
+            // the wheel stands where the line wants it.
+            |f| {
+                f.truck.as_mut().unwrap().speed_mps = Some(1.0);
+                f.motion.as_mut().unwrap().wheel_steering_rot = Some(0.0);
+            },
+            |_| {},
+        );
+        let messages = received(&mut server, &rig).await;
+        assert!(messages.iter().all(|m| m.version == 3), "{messages:?}");
+        assert!(
+            messages.iter().any(|m| m.enabled && m.throttle > 0.05),
+            "{:?}",
+            &messages[messages.len().saturating_sub(5)..]
+        );
+        assert!(messages.iter().all(|m| m.throttle <= 0.4 + 1e-3));
+        assert!(messages.iter().all(|m| m.brake == 0.0 || m.throttle == 0.0));
+        // The turning command is never above the measured 0.4.
+        assert!(
+            messages.iter().all(|m| m.steering.abs() <= 0.4 + 1e-3),
+            "{messages:?}"
+        );
+        // The generic plugin gets version 2 and the other way round: the two never mix.
+        let (mut generic_server, generic) =
+            live_on_test_pipe(r"\\.\pipe\roadpilot-test-generic-version");
+        let theirs = received(&mut generic_server, &generic).await;
+        assert!(theirs.iter().all(|m| m.version == 2), "{theirs:?}");
+    }
+
+    #[test]
+    fn a_semantical_drive_without_its_plugin_ends_in_a_fault_with_live_output_off() {
+        // Nothing listens on the pipe: the plugin is not there.
+        let mut rig = Rig::observed_as(
+            r"\\.\pipe\roadpilot-test-semantic-missing",
+            None,
+            SEMANTIC_18,
+        );
+        prove(&rig.driving.steering);
+        rig.driving.output.set_live(true);
+        rig.run(200);
+        rig.command(Command::Arm);
+        rig.command(Command::Activate);
+        rig.run(3_000);
+        assert_ne!(rig.core.state(), State::Active);
+        assert_eq!(
+            rig.driving.output.pipe(),
+            crate::control::gate::live::PipeState::Unavailable
+        );
+        assert_eq!(rig.driving.output.written(), 0);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_semantical_truck_that_does_not_respond_to_the_throttle_ends_safely() {
+        let name = r"\\.\pipe\roadpilot-test-semantic-stuck";
+        // On the line, so that nothing needs steering: the stop must come from the throttle.
+        // The game applies nothing: the truck stands and reports no throttle.
+        let (mut server, mut rig) = live_as(
+            name,
+            SEMANTIC_18,
+            0.0,
+            |f| {
+                f.truck.as_mut().unwrap().speed_mps = Some(0.0);
+                f.inputs.as_mut().unwrap().throttle_effective = Some(0.0);
+                f.motion.as_mut().unwrap().wheel_steering_rot = Some(0.0);
+            },
+            |_| {},
+        );
+        rig.run(12_000);
+        assert_eq!(rig.driving.pilot().telemetry().stop, Some(Stop::NotMoving));
+        assert_eq!(rig.core.state(), State::Disabled);
+        assert!(
+            !rig.driving.output.is_live(),
+            "live output is off after the stop"
+        );
+        // The last thing the plugin read was a release, and nothing is written afterwards.
+        let written = rig.driving.output.written();
+        rig.run(2_000);
+        assert_eq!(rig.driving.output.written(), written, "no retry");
+        let messages = received(&mut server, &rig).await;
+        let last = messages.last().unwrap();
+        assert!(!last.enabled, "{last:?}");
+        assert_eq!((last.throttle, last.brake, last.steering), (0.0, 0.0, 0.0));
     }
 }

@@ -224,6 +224,9 @@ it('shows which input plugin is written to and what limits the speed', async () 
     method: 'semantic',
     turnRateDegPerS: 20,
     speedCapKmh: 10.3,
+    source: 'environment',
+    protocol: 3,
+    pipe: '\\\\.\\pipe\\roadpilot-input-v3',
   }
   const { card } = await open(undefined, {}, null, true, semantic)
   expect(card().getByText(/semantic plugin, no setup in the game/)).toBeTruthy()
@@ -235,6 +238,9 @@ it('says so when the semantic plugin has no turn rate', async () => {
     method: 'semantic',
     turnRateDegPerS: null,
     speedCapKmh: null,
+    source: 'environment',
+    protocol: 3,
+    pipe: '\\\\.\\pipe\\roadpilot-input-v3',
   }
   const { card } = await open(undefined, {}, null, true, unset)
   expect(card().getByText(/no turn rate is set: no drive will start/)).toBeTruthy()
@@ -245,7 +251,26 @@ it('names the generic plugin', async () => {
     method: 'generic',
     turnRateDegPerS: null,
     speedCapKmh: null,
+    source: 'default',
+    protocol: 2,
+    pipe: '\\\\.\\pipe\\roadpilot-input-v1',
   }
   const { card } = await open(undefined, {}, null, true, generic)
   expect(card().getByText(/generic plugin/)).toBeTruthy()
+  // The default is said to be a default, with the protocol and the pipe.
+  expect(card().getByText(/by default, ROADPILOT_INPUT is not set; protocol 2; pipe/)).toBeTruthy()
+})
+
+it('says when ROADPILOT_INPUT names no plugin, instead of showing the generic one', async () => {
+  const rejected: DrivingStatus['input'] = {
+    method: 'rejected',
+    turnRateDegPerS: null,
+    speedCapKmh: null,
+    source: 'invalid',
+    protocol: 2,
+    pipe: '\\\\.\\pipe\\roadpilot-input-rejected',
+  }
+  const { card } = await open(undefined, {}, null, true, rejected)
+  expect(card().getByText(/names no plugin/)).toBeTruthy()
+  expect(card().queryByText(/generic plugin/)).toBeNull()
 })
