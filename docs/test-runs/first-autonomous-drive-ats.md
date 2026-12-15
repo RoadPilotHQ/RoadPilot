@@ -132,3 +132,15 @@ Judge: line within 1 m; speed <= 9.1 km/h; hold command settles (not at 0.3); no
 - Dead time under 33 ms and the whole path latency are not resolved.
 - The first 100 m of the lap and its curve radii are known only from the earlier lap (tightest radius 60 m) and must be looked at on the map.
 - The generic-plugin lap's recording was not found; no deviation or speed was measured on 2026-12-13.
+
+## Neutral check (manual, before Test 001, about two minutes)
+
+What the code does: a start is refused unless a forward gear is selected or shown. From the recordings (see [the gear table](start-failure-2026-12-15-124329Z.md#gear-signals-ats-reports-all-recordings-of-2026-12-14-and-15-engine-on-automatic)): neutral is `gear` 0 with `displayedGear` 0; an automatic standing in drive is `gear` 0 with `displayedGear` 5; reverse standing is `gear` 0 with `displayedGear` -1. Missing signals are refused too. RoadPilot never selects a gear.
+
+Safe test, nothing is driven: truck standing, **parking brake on** for the whole test, RoadPilot started with `start-semantic.ps1`, the saved lap loaded, truck at the start line, recording on. The _Start driving_ button works only with live output enabled, so you enable it (with the confirmation) as in M1; a refused start sends nothing, and the parking brake holds the truck whatever happens. Disable live output again at the end.
+
+1. Gearbox in **neutral**. Press _Start driving_. Expected: refused with "No forward gear is engaged. Engage a gear and start again."
+2. Gearbox in **reverse**. Expected: refused with the reversing message.
+3. Gearbox in **drive**, parking brake still on. Expected: refused for the parking brake, not for the gear.
+4. Stop the recording, disable live output. In the recording the `drive` records of the event `refused` give the reasons `noForwardGear`, `reversing`, `parkingBrake`; the frames show `gear`/`displayedGear` as in the table.
+   Pass: the three refusals with these reasons and no `started` record. If neutral does not refuse, or drive refuses for the gear: stop, send the recording; do not start Test 001.

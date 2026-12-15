@@ -104,14 +104,18 @@ fn start_gear_check(state: &VehicleState) -> Option<Stop> {
     if !running {
         return Some(Stop::EngineOff);
     }
-    let displayed = state.displayed_gear.unwrap_or(0);
-    if gear < 0 || displayed < 0 {
+    if gear < 0 || state.displayed_gear.is_some_and(|d| d < 0) {
         return Some(Stop::Reversing);
     }
-    if gear == 0 && displayed == 0 {
-        return Some(Stop::NoForwardGear);
+    match (gear, state.displayed_gear) {
+        (g, _) if g > 0 => None,
+        // Nothing selected and nothing shown: neutral.
+        (_, Some(0)) => Some(Stop::NoForwardGear),
+        (_, Some(_)) => None,
+        // Nothing selected and the display is not reported (or out of range): drive and
+        // neutral cannot be told apart, so no guess.
+        (_, None) => Some(Stop::SignalsMissing),
     }
-    None
 }
 
 /// Whether the game reports everything the live checks compare the truck with. Without one of
@@ -2057,12 +2061,15 @@ mod tests {
     #[test]
     fn neutral_and_reverse_and_a_stopped_engine_and_the_parking_brake_prevent_the_start() {
         // Neutral: nothing selected and nothing shown.
-        for displayed in [Some(0), None] {
-            assert_eq!(
-                refused_with(&standing_in(Some(0), displayed, Some(true))),
-                Some(Stop::NoForwardGear)
-            );
-        }
+        assert_eq!(
+            refused_with(&standing_in(Some(0), Some(0), Some(true))),
+            Some(Stop::NoForwardGear)
+        );
+        // The display is not reported: drive cannot be told from neutral, so no guess.
+        assert_eq!(
+            refused_with(&standing_in(Some(0), None, Some(true))),
+            Some(Stop::SignalsMissing)
+        );
         // Reverse, selected or shown.
         for (gear, displayed) in [(-1, 0), (0, -1), (-1, -1)] {
             assert_eq!(
@@ -2246,5 +2253,30 @@ mod tests {
         let last = messages.last().unwrap();
         assert!(!last.enabled, "{last:?}");
         assert_eq!((last.throttle, last.brake, last.steering), (0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn the_gear_signals_ats_reports_are_told_apart() {
+        // (gear, displayedGear) as the recordings of 2026-12-14 and 15 show them, in an
+        // automatic with the engine running: neutral 130617Z and 221915Z, drive standing
+        // 124329Z and 120522Z, reverse standing and moving 223025Z, forward gears 222206Z.
+        let observed: [(i32, i32, Option<Stop>); 9] = [
+            (0, 0, Some(Stop::NoForwardGear)),
+            (0, 5, None),
+            (5, 5, None),
+            (13, 13, None),
+            (0, -1, Some(Stop::Reversing)),
+            (-1, -1, Some(Stop::Reversing)),
+            (-4, -4, Some(Stop::Reversing)),
+            (11, 11, None),
+            (9, 9, None),
+        ];
+        for (gear, displayed, expected) in observed {
+            assert_eq!(
+                refused_with(&standing_in(Some(gear), Some(displayed), Some(true))),
+                expected,
+                "gear {gear}, displayed {displayed}"
+            );
+        }
     }
 }

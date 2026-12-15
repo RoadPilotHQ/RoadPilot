@@ -2,20 +2,20 @@
 
 For the player to run, in this order, with the **generic plugin** (`roadpilot-input.dll`, no `ROADPILOT_INPUT`). Nothing here has been run: the "simulated" column is `cargo test` and `vitest`, which show that the code follows its rules, not that ATS and Windows behave as assumed. A result is entered only from what was seen.
 
-For the first drive through the semantical plugin, [Test 001](first-autonomous-drive-ats.md) classifies each check (automated, manual before the test, manual with the test).
+The pedals of the semantical plugin were measured standing in ATS on 2026-12-15 ([result](semantic-pedals-2026-12-15.md)); that is not one of M1 to M6. For the first drive through the semantical plugin, [Test 001](first-autonomous-drive-ats.md) classifies each check (automated, manual before the test, manual with the test).
 
 Run them after the [Phase 8B safety tests](phase-8b-wp2-safety-tests.md) (their preparation and abort criteria apply too).
 
 ## What the simulation covers, and what only ATS can show
 
-| #   | Question                                                | Simulated (test)                                                                                  | Only ATS shows                                                    |
-| --- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| M1  | Does live output stay on while everything answers?      | `live_output_stays_on_for_two_minutes_while_everything_answers`; `driving/interface.rs`           | That the real window keeps answering with ATS in front            |
-| M2  | Does a covered or minimised window end a drive?         | Heartbeat logic: `a_hung_window_releases_on_the_wire_and_nothing_resumes`, `src/backend/drivingSource.test.ts` | Whether Windows throttles the page's answers when it is covered or minimised |
-| M3  | Does a stop from 10 km/h end standing, in gear, released? | `a_regular_stop_ends_released_and_nothing_starts_again`, `an_emergency_stop_ends_released_and_needs_a_new_start`, `a_stop_holds_the_brake_until_the_truck_has_stood` | That the gearbox does not go to R after 0.3 s of brake at a standstill |
-| M4  | Can a second drive start without restarting?            | `a_second_drive_after_a_stop_starts_without_restarting` (new pipe connection, live again, start)  | That the plugin accepts the new connection in the game            |
-| M5  | Is live output off after every kind of end?             | `every_kind_of_end_takes_live_output_away` (accelerator, parking brake, pause, stop, emergency stop, release, reverse gear); `arriving_brakes_releases_and_shows_ready` | That the panel shows it                                           |
-| M6  | Does quitting ATS take live output away?                | `lost_telemetry_takes_live_output_away_also_while_nothing_drives`, `lost_telemetry_releases_on_the_wire_and_nothing_resumes` | That the real telemetry feed ends and the panel shows off within about a second |
+| #   | Question                                                  | Simulated (test)                                                                                                                                                        | Only ATS shows                                                                  |
+| --- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| M1  | Does live output stay on while everything answers?        | `live_output_stays_on_for_two_minutes_while_everything_answers`; `driving/interface.rs`                                                                                 | That the real window keeps answering with ATS in front                          |
+| M2  | Does a covered or minimised window end a drive?           | Heartbeat logic: `a_hung_window_releases_on_the_wire_and_nothing_resumes`, `src/backend/drivingSource.test.ts`                                                          | Whether Windows throttles the page's answers when it is covered or minimised    |
+| M3  | Does a stop from 10 km/h end standing, in gear, released? | `a_regular_stop_ends_released_and_nothing_starts_again`, `an_emergency_stop_ends_released_and_needs_a_new_start`, `a_stop_holds_the_brake_until_the_truck_has_stood`    | That the gearbox does not go to R after 0.3 s of brake at a standstill          |
+| M4  | Can a second drive start without restarting?              | `a_second_drive_after_a_stop_starts_without_restarting` (new pipe connection, live again, start)                                                                        | That the plugin accepts the new connection in the game                          |
+| M5  | Is live output off after every kind of end?               | `every_kind_of_end_takes_live_output_away` (accelerator, parking brake, pause, stop, emergency stop, release, reverse gear); `arriving_brakes_releases_and_shows_ready` | That the panel shows it                                                         |
+| M6  | Does quitting ATS take live output away?                  | `lost_telemetry_takes_live_output_away_also_while_nothing_drives`, `lost_telemetry_releases_on_the_wire_and_nothing_resumes`                                            | That the real telemetry feed ends and the panel shows off within about a second |
 
 ## Before every check
 
@@ -65,12 +65,12 @@ Then: brake with the keyboard, press the emergency shortcut, release the control
 
 Run each, enable live output before each, and look at the panel after the end:
 
-| End                                         | How                                          | Expected                                       |
-| ------------------------------------------- | -------------------------------------------- | ---------------------------------------------- |
-| Arrival                                     | Let the lap run to its end                   | Stops about 3 m before the line, live off      |
-| Takeover                                    | Press the keyboard brake during the drive    | Released at once, live off                     |
-| Stop                                        | _Stop the truck_                             | Stands, released, live off                     |
-| Pause                                       | Pause ATS during the drive (Esc)             | Fault "paused", released, live off; the truck is **not** braked by RoadPilot: keep the keyboard brake ready |
+| End      | How                                       | Expected                                                                                                    |
+| -------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Arrival  | Let the lap run to its end                | Stops about 3 m before the line, live off                                                                   |
+| Takeover | Press the keyboard brake during the drive | Released at once, live off                                                                                  |
+| Stop     | _Stop the truck_                          | Stands, released, live off                                                                                  |
+| Pause    | Pause ATS during the drive (Esc)          | Fault "paused", released, live off; the truck is **not** braked by RoadPilot: keep the keyboard brake ready |
 
 - **Pass:** live output is off after each. **Fail:** it stays on after any end.
 
