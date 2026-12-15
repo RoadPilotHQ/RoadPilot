@@ -4,12 +4,14 @@
  *   node tools/drive-analysis/cli.mjs laps [--out <file>] [--storage <folder>]
  *   node tools/drive-analysis/cli.mjs report <recording.jsonl> [--laps <file>] [--lap <id>]
  *        [--target <km/h>]
+ *   node tools/drive-analysis/cli.mjs steering <recording.jsonl> [--log <measure-output.txt>]
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { analyze, lapPath } from './analyze.mjs'
 import { readLaps } from './lapStore.mjs'
+import { steeringReport } from './steeringRate.mjs'
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -19,6 +21,7 @@ const { values, positionals } = parseArgs({
     laps: { type: 'string' },
     lap: { type: 'string' },
     target: { type: 'string' },
+    log: { type: 'string' },
   },
 })
 const [command, file] = positionals
@@ -64,8 +67,16 @@ if (command === 'laps') {
   // Whole recordings of a few hundred MB fit into one string; larger ones do not.
   const report = analyze(readFileSync(file, 'utf8'), { path, targetKmh })
   console.log(JSON.stringify(report, (_, v) => (typeof v === 'number' ? +v.toFixed(3) : v), 2))
+} else if (command === 'steering' && file) {
+  const records = readFileSync(file, 'utf8')
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => JSON.parse(l))
+  const log = values.log ? readFileSync(values.log, 'utf8') : null
+  const report = steeringReport(records, log)
+  console.log(JSON.stringify(report, (_, v) => (typeof v === 'number' ? +v.toFixed(3) : v), 2))
 } else {
   fail(
-    'usage: cli.mjs laps [--out file] | report <recording.jsonl> [--laps file] [--lap id] [--target kmh]',
+    'usage: cli.mjs laps [--out file] | report <recording.jsonl> [--laps file] [--lap id] [--target kmh] | steering <recording.jsonl> [--log file]',
   )
 }

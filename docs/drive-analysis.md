@@ -25,6 +25,10 @@ Offline measures of a drive from a [diagnostic recording](telemetry.md#diagnosti
 
 A recording of format 5 holds the route and the target speed; `--laps`, `--lap` and `--target` are needed only for older ones, and override the recording. The output is JSON: one entry per drive (from the supervisor's change to Active until it left it), or, without a drive, `wholeRecording`. The whole file is read at once, which limits it to roughly 500 MB.
 
+## Steering rate and input channel
+
+`node tools/drive-analysis/cli.mjs steering <recording.jsonl> [--log <measure-output.txt>]` reports which input plugin a recording was meant for, whether the game showed the steering it was sent, and (with the log of `roadpilot-input-measure`) the wheel turn rate per unit of value. See [semantic input](input/semantic-integration.md#measuring-the-turn-rate-safe-repeatable). It never estimates: a missing measurement is `null`.
+
 ## Measures
 
 | Output                                         | Meaning                                                                                                |

@@ -43,6 +43,23 @@ impl InputMethod {
         method
     }
 
+    /// Names the method in a diagnostic recording, so that a recording shows which plugin the
+    /// messages were meant for.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Generic => "generic",
+            Self::Semantic { .. } => "semantic",
+        }
+    }
+
+    /// The configured turn rate in degrees per second, if one was given and is valid.
+    pub fn turn_rate(self) -> Option<u16> {
+        match self {
+            Self::Semantic { turn_rate } => turn_rate,
+            Self::Generic => None,
+        }
+    }
+
     /// The plugin's pipe (RoadPilot-SDK, docs/PROTOCOL.md).
     pub(super) fn pipe(self) -> &'static str {
         match self {
@@ -65,6 +82,17 @@ mod tests {
         let semantic = InputMethod::Semantic { turn_rate: None };
         assert_eq!(method(Some("semantic")), semantic);
         assert_ne!(InputMethod::Generic.pipe(), semantic.pipe());
+    }
+
+    #[test]
+    fn a_recording_can_name_the_method() {
+        assert_eq!(InputMethod::Generic.code(), "generic");
+        assert_eq!(InputMethod::Generic.turn_rate(), None);
+        let semantic = InputMethod::Semantic {
+            turn_rate: Some(90),
+        };
+        assert_eq!(semantic.code(), "semantic");
+        assert_eq!(semantic.turn_rate(), Some(90));
     }
 
     #[test]

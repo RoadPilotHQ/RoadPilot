@@ -172,6 +172,10 @@ pub enum DriveRecord {
     Started {
         settings: SettingsRecord,
         live: bool,
+        /// The input plugin the messages are written for: `generic` or `semantic`.
+        input: &'static str,
+        /// Degrees per second at a value of 1, as configured for the semantical plugin.
+        turn_rate_deg_per_s: Option<u16>,
     },
     /// An activation the controller refused.
     Refused {
@@ -483,9 +487,12 @@ impl RequestSource for Source {
             pilot.settings().into()
         };
         self.done = false;
+        let method = self.driving.output.method();
         self.driving.note(DriveRecord::Started {
             settings,
             live: self.driving.output.is_live(),
+            input: method.code(),
+            turn_rate_deg_per_s: method.turn_rate(),
         });
     }
 
@@ -1586,7 +1593,8 @@ mod tests {
         let records = records.lock().unwrap();
         assert!(matches!(
             records.first(),
-            Some(DriveRecord::Started { live: true, settings }) if settings.target_kmh > 14.0
+            Some(DriveRecord::Started { live: true, settings, input: "generic", .. })
+                if settings.target_kmh > 14.0
         ));
         let Some(DriveRecord::Step {
             telemetry,
