@@ -826,6 +826,127 @@ mod tests {
         }
     }
 
+    /// Phase 8C M5, simulated: after every kind of end the live output shows off and the control is
+    /// no longer driving; the player has to enable it again.
+    #[tokio::test(flavor = "current_thread")]
+    async fn every_kind_of_end_takes_live_output_away() {
+        use roadpilot_telemetry_client::PluginState;
+        enum End {
+            Altered(Alter),
+            Stopped { emergency: bool },
+            Released,
+        }
+        let pipes: [&'static str; 7] = [
+            r"\\.\pipe\roadpilot-test-end-0",
+            r"\\.\pipe\roadpilot-test-end-1",
+            r"\\.\pipe\roadpilot-test-end-2",
+            r"\\.\pipe\roadpilot-test-end-3",
+            r"\\.\pipe\roadpilot-test-end-4",
+            r"\\.\pipe\roadpilot-test-end-5",
+            r"\\.\pipe\roadpilot-test-end-6",
+        ];
+        let ends: [(&str, End); 7] = [
+            (
+                "accelerator",
+                End::Altered(|f| f.inputs.as_mut().unwrap().throttle_effective = Some(1.0)),
+            ),
+            (
+                "parking brake",
+                End::Altered(|f| f.truck.as_mut().unwrap().parking_brake = Some(true)),
+            ),
+            (
+                "pause",
+                End::Altered(|f| f.plugin_state = PluginState::Paused),
+            ),
+            ("stop button", End::Stopped { emergency: false }),
+            ("emergency stop", End::Stopped { emergency: true }),
+            ("release controls", End::Released),
+            (
+                "reverse gear",
+                End::Altered(|f| f.truck.as_mut().unwrap().gear = Some(-1)),
+            ),
+        ];
+        for (n, (name, end)) in ends.into_iter().enumerate() {
+            let (_server, mut rig) = live_on_test_pipe(pipes[n]);
+            assert!(rig.driving.output.is_live(), "{name}: live while driving");
+            match end {
+                End::Altered(alter) => rig.alter = alter,
+                End::Stopped { emergency } => {
+                    let status = rig.core.status(rig.now());
+                    assert!(request_stop(&rig.driving, &status, emergency), "{name}");
+                }
+                End::Released => assert!(rig.command(Command::Disarm), "{name}"),
+            }
+            rig.run(800);
+            // A truck that was braked stands afterwards; one that was released is not braked.
+            rig.alter = |f| f.truck.as_mut().unwrap().speed_mps = Some(0.0);
+            rig.run(1_500);
+            assert_ne!(rig.core.state(), State::Active, "{name}");
+            assert!(
+                !rig.driving.output.is_live(),
+                "{name}: live output stays off"
+            );
+        }
+    }
+
+    /// Phase 8C M1, simulated: with everything answering, live output stays on while nothing
+    /// is started, also for as long as the manual test watches it.
+    #[test]
+    fn live_output_stays_on_for_two_minutes_while_everything_answers() {
+        let mut rig = Rig::new();
+        rig.run(200);
+        rig.driving.output.set_live(true);
+        for _ in 0..120 {
+            rig.run(1_000);
+            assert!(rig.driving.output.is_live());
+            assert_eq!(rig.core.state(), State::Disabled);
+        }
+        assert_eq!(rig.driving.output.written(), 0, "nothing was sent");
+    }
+
+    /// Phase 8C M4, simulated: after a drive the same application enables live output again,
+    /// starts again, and the second drive writes to a new connection of the pipe.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_second_drive_after_a_stop_starts_without_restarting() {
+        let name = r"\\.\pipe\roadpilot-test-second-drive";
+        let (mut server, mut rig) = live_on_test_pipe(name);
+        request_stop(&rig.driving, &rig.core.status(rig.now()), false);
+        rig.run(600);
+        rig.alter = |f| f.truck.as_mut().unwrap().speed_mps = Some(0.0);
+        rig.run(600);
+        assert_eq!(rig.core.state(), State::Disabled);
+        assert!(!rig.driving.output.is_live());
+        let first = received(&mut server, &rig).await;
+        assert!(
+            !first.last().unwrap().enabled,
+            "the first drive ended released"
+        );
+        // The plugin listens for the next client, as the real one does.
+        drop(server);
+        let mut server = test_pipe(name);
+
+        // The player enables live output and starts again; nothing else is needed.
+        let written = rig.driving.output.written();
+        rig.driving.output.set_live(true);
+        rig.run(200);
+        assert!(rig.command(Command::Arm));
+        assert!(rig.command(Command::Activate));
+        rig.run(1_500);
+        assert_eq!(rig.core.state(), State::Active);
+        assert!(rig.driving.output.is_live());
+        assert_eq!(rig.driving.output.pipe().code(), "connected");
+        let fresh = rig.driving.output.written() - written;
+        assert!(fresh > 10, "{fresh}");
+        server.connect().await.unwrap();
+        let mut buffer = [0_u8; 64];
+        let mut messages = Vec::new();
+        for _ in 0..fresh {
+            let n = server.read(&mut buffer).await.unwrap();
+            messages.push(wire(&buffer[..n]));
+        }
+        assert!(messages.iter().all(|m| m.enabled), "{:?}", messages.first());
+    }
+
     #[test]
     fn a_standing_truck_the_game_holds_is_not_taken_over() {
         let mut rig = driving_then(|f| {

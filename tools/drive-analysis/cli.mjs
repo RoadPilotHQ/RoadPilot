@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { analyze, lapPath } from './analyze.mjs'
 import { readLaps } from './lapStore.mjs'
-import { decodeText, steeringReport } from './steeringRate.mjs'
+import { decodeText, rollingReport, steeringReport } from './steeringRate.mjs'
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -22,6 +22,7 @@ const { values, positionals } = parseArgs({
     lap: { type: 'string' },
     target: { type: 'string' },
     log: { type: 'string' },
+    'last-step-s': { type: 'string' },
   },
 })
 const [command, file] = positionals
@@ -75,8 +76,17 @@ if (command === 'laps') {
   const log = values.log ? decodeText(readFileSync(values.log)) : null
   const report = steeringReport(records, log)
   console.log(JSON.stringify(report, (_, v) => (typeof v === 'number' ? +v.toFixed(3) : v), 2))
+} else if (command === 'rolling' && file && values.log) {
+  const records = readFileSync(file, 'utf8')
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => JSON.parse(l))
+  const last = values['last-step-s'] === undefined ? null : Number(values['last-step-s'])
+  if (Number.isNaN(last)) fail('--last-step-s needs a number')
+  const report = rollingReport(records, decodeText(readFileSync(values.log)), { lastStepS: last })
+  console.log(JSON.stringify(report, (_, v) => (typeof v === 'number' ? +v.toFixed(3) : v), 2))
 } else {
   fail(
-    'usage: cli.mjs laps [--out file] | report <recording.jsonl> [--laps file] [--lap id] [--target kmh] | steering <recording.jsonl> [--log file]',
+    'usage: cli.mjs laps [--out file] | report <recording.jsonl> [--laps file] [--lap id] [--target kmh] | steering <recording.jsonl> [--log file] | rolling <recording.jsonl> --log file [--last-step-s n]',
   )
 }

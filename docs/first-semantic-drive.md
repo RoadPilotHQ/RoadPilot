@@ -11,7 +11,7 @@ Where the ten steps of a full autonomous cycle stand, what has been shown in ATS
 | 3   | Take over route and destination   | saved lap (driven in ATS), planned map route (simulated)    | saved lap, generic plugin                     | planned route never driven                                           |
 | 4   | Start from standstill             | pilot, pedals through the plugin                            | generic plugin only                           | semantical pedals (aforward/abackward) never driven                  |
 | 5   | Accelerate, regulate speed        | PI throttle, acceleration limit                             | generic plugin, 10 km/h                       | semantical: pedals tested standing in the SDK prototype only         |
-| 6   | Steer, hold the lane              | angle regulation `rate_steering.rs`                         | turning speed measured standing (20 deg/s/unit) | rolling truck, auto-centring, a drive; simulated: line within 0.3 m |
+| 6   | Steer, hold the lane              | angle regulation `rate_steering.rs`, with a learned hold command | standing: 20 deg/s/unit; rolling: the wheel returns to the centre by itself (time constant 1.8 to 2.6 s) | the commands' rate while rolling, hands off; a drive; simulated: line within 0.3 m |
 | 7   | Drive curves under control        | speed plan, wheel-speed cap                                 | no                                            | capped to 10 km/h by the measured wheel speed                        |
 | 8   | Adapt the speed                   | `speed_plan.rs`                                             | no (the lap had no curve needing it)          | -                                                                    |
 | 9   | Brake under control               | measured-deceleration brake control                         | generic plugin, start and finish of the lap   | -                                                                    |
@@ -31,11 +31,17 @@ Still not covered by any plugin: lanes, other traffic, signs and lights, gear ch
 
 Each step passes before the next begins. Close ATS when installing; stop at the first surprise.
 
-1. **Rolling measurement** (stationary tests are done). Slowly rolling on free ground, `roadpilot-input-measure rolling`, recording running, live output off. Evaluate with `node tools/drive-analysis/cli.mjs steering <recording> --log <log>`: does the wheel return by itself at neutral?
-2. **Phase 8C safety checks M1 to M6** ([phase-8c-safety-validation.md](test-runs/phase-8c-safety-validation.md)) with the generic plugin unchanged: they prove the release behaviour, which the semantical drive relies on.
+1. **Rolling measurement, hands off** (the run of 2026-12-15 had keyboard steering in it; it did show the wheel returning by itself). Slowly rolling on free ground at a steady speed, no steering input of yours at all, `roadpilot-input-measure rolling-hands-off` (steps of 0.2 and 0.4), recording running, live output off. Evaluate with `node tools/drive-analysis/cli.mjs rolling`.
+2. **Phase 8C safety checks M1 to M6** ([phase-8c-ats-checklist.md](test-runs/phase-8c-ats-checklist.md)) with the generic plugin unchanged: they prove the release behaviour, which the semantical drive relies on.
 3. **Semantical dry check, standing**: start with the two variables, open the Driving page, read "semantic plugin ... 20 deg/s ... 10 km/h", enable live output, start on the saved closed lap with the truck standing but with the **parking brake on**: the parking-brake rule must end it at once ("parking brake") and live output must be off afterwards. Nothing moves. If anything does move, stop and report.
 4. **First semantical lap**: PACCAR test track, saved closed lap, 10 km/h, recording on, a hand on the keyboard (A or D takes over, brake releases), the emergency shortcut known. One lap.
 5. **Evaluate**: `report` and `steering` of the drive analysis. Pass if: the lap is completed, the deviation stays under 1 m, no stop for steering reasons, and the truck stops about 3 m before the line.
 6. Only then: a higher speed (needs the measurement above 0.4), a planned map route.
 
 Record each run on the [run sheet](templates/drive-test-protocol.md) and add it to [live-tests.md](live-tests.md) with what was observed, as the lap of 2026-12-13 was.
+
+## Readiness (assessment, 2026-12-15)
+
+Prepared and tested without ATS: plugin selection (`ROADPILOT_INPUT=semantic`, `ROADPILOT_STEERING_TURN_RATE=20`), pedals and longitudinal control, steering from the measured wheel speed with the hold term for a wheel that returns by itself, start/stop, emergency stop, automatic shutdown on telemetry loss, the diagnostic recording and the saved closed lap. Limits stay: steering command at most 0.4 and speed at most 10 km/h.
+
+Not yet shown on a real device: nothing has run through the semantical plugin in ATS, the rolling command rate is unmeasured (needs the hands-off run above), and checks M2, M3 (gear R) and M6 (ATS quit) are ATS-only, see `test-runs/phase-8c-ats-checklist.md`. Tight curves (about 30 m) may end in a safe stop, because 0.4 gives only about 8 deg/s. The first real drive is the player's alone; live output is off after every start.

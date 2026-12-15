@@ -291,3 +291,111 @@ export function steeringReport(records, log = null) {
   const steps = found.map((s) => measureStep(all, s))
   return { channel: channel(records), ...judge(steps), measured: steps }
 }
+
+/**
+ * Every step of the measure log, neutral ones included. The last step has no end in the log
+ * (the tool prints none): `lastStepS`, its nominal length from the tool's table, is used if given,
+ * otherwise it is left out.
+ */
+export function parseAllSteps(text, lastStepS = null) {
+  const all = []
+  for (const line of text.split(/\r?\n/)) {
+    const m =
+      /^\s*(\d{12,})\s+step\s+(\d+):\s+throttle\s+(\S+)\s+brake\s+(\S+)\s+steering\s+([+-]?\d*\.?\d+)\s*$/.exec(
+        line,
+      )
+    if (m) all.push({ startUs: Number(m[1]) * 1000, steering: Number(m[5]) })
+  }
+  return all.map((s, i) => ({
+    ...s,
+    endUs: i + 1 < all.length ? all[i + 1].startUs : lastStepS === null ? null : s.startUs + lastStepS * 1e6,
+    source: 'measureLog',
+  })).filter((s) => s.endUs !== null)
+}
+
+/** Time before a neutral window is judged: the wheel's dead time and run-on. */
+export const SETTLE_S = 0.3
+/** A clean stretch must be at least this long (seconds) and hold this many frames. */
+export const MIN_STRETCH_S = 1.0
+export const MIN_STRETCH_FRAMES = 20
+/** A wheel angle under this (degrees) says nothing about holding or returning. */
+export const INFORMATIVE_DEG = 0.3
+
+/**
+ * The wheel at neutral while the truck rolls: does it hold its angle or return by itself?
+ * Only stretches of a neutral step in which the game's `steeringInput` stays 0 are used, so a
+ * keyboard or wheel input of the player (which the same input shows) cannot be mistaken for
+ * the wheel's own behaviour. Everything else is reported as excluded, with the reason.
+ */
+export function rollingReport(records, log, { lastStepS = null } = {}) {
+  const all = frames(records)
+  const steps = parseAllSteps(log, lastStepS)
+  const neutral = steps.filter((s) => s.steering === 0)
+  const stretches = []
+  const excluded = []
+  for (const step of neutral) {
+    const from = step.startUs + SETTLE_S * 1e6
+    const inside = all.filter((f) => f.us >= from && f.us < step.endUs)
+    // Split at every frame with an input: the player steered there.
+    let run = []
+    const flush = () => {
+      if (run.length) stretches.push(run)
+      run = []
+    }
+    for (const f of inside) {
+      if (f.input !== null && f.input !== 0) {
+        excluded.push({ atUs: f.us, why: 'steeringInputDuringNeutral' })
+        flush()
+      } else {
+        run.push(f)
+      }
+    }
+    flush()
+  }
+  const judged = stretches.map((run) => {
+    const seconds = (run.at(-1).us - run[0].us) / 1e6
+    const base = { fromUs: run[0].us, seconds, frames: run.length }
+    if (seconds < MIN_STRETCH_S || run.length < MIN_STRETCH_FRAMES) return { ...base, usable: false, why: 'tooShort' }
+    if (run.some((f) => f.deg === null || f.paused || f.speed === null)) return { ...base, usable: false, why: 'missingData' }
+    const speeds = run.map((f) => f.speed)
+    const rolling = Math.min(...speeds) > STANDING_MPS
+    const start = run[0].deg
+    const end = run.at(-1).deg
+    const sameSign = run.every((f) => Math.sign(f.deg) === Math.sign(start) || Math.abs(f.deg) < 0.05)
+    const decay = slope(run.map((f) => ({ t: (f.us - run[0].us) / 1e6, y: Math.abs(f.deg) })))
+    // First-order decay: slope of ln |angle| while it stays clearly above the noise.
+    const above = run.filter((f) => Math.abs(f.deg) >= 0.05)
+    const k = above.length >= MIN_STRETCH_FRAMES && sameSign ? slope(above.map((f) => ({ t: (f.us - run[0].us) / 1e6, y: Math.log(Math.abs(f.deg)) }))) : null
+    let behaviour
+    if (Math.abs(start) < INFORMATIVE_DEG) behaviour = 'uninformative'
+    else if (Math.abs(end) <= Math.abs(start) - 0.2 && sameSign) behaviour = 'returns'
+    else if (Math.abs(end - start) < 0.1) behaviour = 'holds'
+    else behaviour = 'other'
+    return {
+      ...base,
+      usable: true,
+      rolling,
+      speedMps: { min: Math.min(...speeds), max: Math.max(...speeds) },
+      startDeg: start,
+      endDeg: end,
+      absDegPerS: decay,
+      timeConstantS: k !== null && k < 0 ? -1 / k : null,
+      behaviour,
+    }
+  })
+  const usable = judged.filter((s) => s.usable && s.rolling)
+  const informative = usable.filter((s) => s.behaviour !== 'uninformative')
+  const kinds = new Set(informative.map((s) => s.behaviour))
+  let verdict = 'inconclusive'
+  if (informative.length && kinds.size === 1) verdict = [...kinds][0] === 'returns' ? 'returnsByItself' : [...kinds][0] === 'holds' ? 'holdsItsAngle' : 'inconclusive'
+  else if (kinds.size > 1) verdict = 'mixed'
+  return {
+    verdict,
+    neutralSteps: neutral.length,
+    stretches: judged,
+    excludedFrames: excluded.length,
+    largestAngleSeenDeg: informative.length ? Math.max(...informative.map((s) => Math.abs(s.startDeg))) : null,
+    note:
+      'Auto-centring is shown only for the angles, speeds and stretches listed; nothing beyond them is claimed.',
+  }
+}

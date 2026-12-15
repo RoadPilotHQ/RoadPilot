@@ -179,14 +179,33 @@ when a pipe existed. RoadPilot-SDK `e81df6e` fixes both: test DLLs are named `*-
 and "ready" needs the pipe. The installed DLL has to be replaced from `build\Release` by the
 player.
 
+## Rolling truck (measured 2026-12-15)
+
+`roadpilot-20261215-112123Z` with the log of `roadpilot-input-measure rolling` (+0.1 for 1 s, 6 s neutral, -0.1 for 1 s, 6 s neutral; the last step's length is the tool's nominal 6 s, the log prints none). Evaluate with `node tools/drive-analysis/cli.mjs rolling <recording> --log <log> --last-step-s 6`.
+
+**What the run is worth.** The truck rolled at 2 to 5 m/s, and **the player steered with the keyboard during it** (the game's `steeringInput` shows +/-1 outside the commands at 1.8 s, 3.9 s, 7.8 s and 8.0 s after the first step). The effect of the commands themselves therefore cannot be told apart from the player's: the steps of 0.1 move the wheel 1.5 to 2 degrees at most, which the player's inputs (up to 3 degrees) swamp. **No statement is made on the rate while rolling.** The tool uses only stretches of the neutral steps in which `steeringInput` stays 0, after 0.3 s of settling, at least 1 s long.
+
+**What it does show.** Three such stretches, at 2 to 5 m/s, the wheel returning towards the centre with nothing steering it:
+
+| Stretch  | Length | Speed (m/s) | Wheel (degrees)   | Time constant |
+| -------- | ------ | ----------- | ----------------- | ------------- |
+| 1        | 1.8 s  | 3.8 to 4.7  | -3.1 to -1.1      | 1.8 s         |
+| 2        | 3.0 s  | 3.0 to 4.1  | +1.0 to +0.25     | 2.2 s         |
+| 3        | 5.6 s  | 2.1 to 5.0  | +0.36 to +0.03    | 2.6 s         |
+
+So **while rolling the wheel does not hold its angle: it returns to the centre by itself**, about as a first-order decay with a time constant of 1.8 to 2.6 s. The standing truck holds its angle (measured earlier). Not shown: larger angles than 3 degrees, other speeds, whether the return gets faster with speed or angle.
+
+**Consequence for the controller.** Holding an angle while rolling costs a steady command: angle / (time constant x 20 degrees per second), e.g. 12 degrees at 2.6 s is 0.23, at 1.8 s 0.33. The regulator therefore learns a steady "hold" command from an error that stays while the wheel stands or runs away from its angle (at most 0.3, dropped when the error changes sign or steering stops). The simulation holds the line with the return at 2.6 s in the 30 m curves, and at 1.2 s in curves of 60 m and more. With a return of 1.8 s or faster, the simulated drive through the 30 m curves ended by itself with "steering ineffective", on the road, once the pilot asked for about 18 degrees (the return there, 10 degrees per second, is above the 8 the strongest command turns). That is a limit of the 0.4, not a fault.
+
+For the lap of the test track (curves of 60 m and more, about 6 degrees) the measured return is within what the controller holds. The measurement to confirm it is a hands-off one: commands of 0.2 and 0.4 on a rolling truck at constant speed, with no keyboard or wheel input of the player at all.
+
 ## Next
 
 1. **Optional stationary measurement above 0.4**: `roadpilot-input-measure steering` sends 0.4 at
    most. A faster wheel (and with it more than 10 km/h on tight curves) needs steps of 0.6 and
    1.0 and the evaluation of this document; `MAX_COMMAND` and the pipeline's steering limit
    (`control_app.rs`, 0.5) would have to be raised then, and not before.
-2. **Rolling truck**: `roadpilot-input-measure rolling` (slowly, free ground, player in control)
-   for auto-centring.
+2. **Rolling truck, hands off**: `roadpilot-input-measure rolling`, but with commands of 0.2 and 0.4 and no input of the player (a steady speed from the throttle only). The run of 2026-12-15 shows the return by itself, not the rate of the commands.
 3. **First drive**, by the player only: set `ROADPILOT_INPUT=semantic` and
    `ROADPILOT_STEERING_TURN_RATE=20`, live output off at the start, a straight, empty road, hands
    near the wheel, 10 km/h. Live output is never on after a start.

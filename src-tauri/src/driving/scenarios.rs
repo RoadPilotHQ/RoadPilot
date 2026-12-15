@@ -76,6 +76,18 @@ fn drive(points: &[[f32; 2]], target_kmh: f32, start_mps: f32) -> Drive {
 /// second per unit and answers three ticks late; the pipeline then limits the turning command
 /// as [`SteeringRateLimiter`](crate::control::command::SteeringRateLimiter) does.
 fn drive_with(points: &[[f32; 2]], target_kmh: f32, start_mps: f32, turns: Option<f32>) -> Drive {
+    drive_centring(points, target_kmh, start_mps, turns, None)
+}
+
+/// As [`drive_with`], and the wheel also returns to the centre by itself with the given time
+/// constant, as measured while rolling.
+fn drive_centring(
+    points: &[[f32; 2]],
+    target_kmh: f32,
+    start_mps: f32,
+    turns: Option<f32>,
+    centres_in_s: Option<f32>,
+) -> Drive {
     let mut p = Pilot::default();
     p.set_settings(Settings {
         target_mps: target_kmh / 3.6,
@@ -86,6 +98,7 @@ fn drive_with(points: &[[f32; 2]], target_kmh: f32, start_mps: f32, turns: Optio
     let mut truck = Truck::peterbilt(points[0][0], points[0][1], 0.0);
     truck.o.speed_mps = start_mps;
     truck.turns_deg_per_s = turns;
+    truck.centres_in_s = centres_in_s;
     let mut rate = RateSteering::default();
     // The rate the controller is told; the truck's own may differ.
     let assumed = turns.map_or(0.0, |t| t.clamp(10.0, 300.0));
@@ -401,4 +414,59 @@ fn the_measured_wheel_speed_limits_the_speed_and_the_line_holds() {
     let fastest = d.fastest_between(0.0, length);
     assert!(fastest <= 7.0 * 8.0 / 20.0 + 0.3, "{fastest} m/s");
     assert!(d.worst_offset < 1.0, "{}", d.worst_offset);
+}
+
+/// ATS, rolling (2026-12-15, docs/input/semantic-integration.md): at neutral the wheel returns
+/// by itself, with a time constant of 1.8 to 2.6 s at 2 to 5 m/s and up to 3 degrees. Whether
+/// it does so faster at larger angles or speeds is not measured, so a faster return is tried too.
+#[test]
+fn the_line_holds_while_the_wheel_returns_to_the_centre_by_itself() {
+    let (p, extents) = route(&[
+        Straight(150.0),
+        Arc(60.0, 90.0),
+        Straight(80.0),
+        Arc(30.0, -90.0),
+        Straight(60.0),
+        Arc(30.0, 60.0),
+        Arc(30.0, -60.0),
+        Straight(150.0),
+    ]);
+    let length = extents.last().unwrap().1;
+    // Measured: 1.8 to 2.6 s, up to 3 degrees. At 2.6 s the wheel can still be held in the
+    // 30 m curves (12 degrees: about 4.6 degrees per second of the 8 there are).
+    let d = drive_centring(&p, 30.0, 0.0, Some(20.0), Some(2.6));
+    well_driven("centring in 2.6 s", &d, length, 6);
+    assert!(d.worst_offset < 1.0, "{}", d.worst_offset);
+    // Faster than measured, or at larger angles than measured, the wheel cannot be held in the
+    // 30 m curves: the drive ends by itself, on the road, and never drives on blind.
+    for tau in [1.8, 1.2, 0.8] {
+        let d = drive_centring(&p, 30.0, 0.0, Some(20.0), Some(tau));
+        if d.stop != Some(Stop::Arrived) {
+            assert!(
+                matches!(
+                    d.stop,
+                    Some(Stop::SteeringIneffective | Stop::SteeringReversed)
+                ),
+                "{tau}: {:?}",
+                d.stop
+            );
+        }
+        assert!(d.worst_offset < MAX_OFFSET_M, "{tau}: {}", d.worst_offset);
+    }
+    // A lap like the test track's (curves of 60 m and more, 6 degrees): held at every rate.
+    let (p, extents) = route(&[
+        Straight(150.0),
+        Arc(60.0, 90.0),
+        Straight(100.0),
+        Arc(60.0, 90.0),
+        Straight(100.0),
+        Arc(80.0, -90.0),
+        Straight(150.0),
+    ]);
+    let length = extents.last().unwrap().1;
+    for tau in [2.6, 1.8, 1.2] {
+        let d = drive_centring(&p, 30.0, 0.0, Some(20.0), Some(tau));
+        well_driven(&format!("wide curves, centring in {tau} s"), &d, length, 6);
+        assert!(d.worst_offset < 1.0, "{tau}: {}", d.worst_offset);
+    }
 }

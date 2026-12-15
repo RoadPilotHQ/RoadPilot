@@ -25,8 +25,20 @@ const JUDGED_COMMAND: f32 = 0.05;
 /// 0.5 degrees, so at the strongest command (8 degrees per second) a delayed answer adds
 /// about 1.2 degrees after a change of direction.
 const WRONG_WAY_DEG: f32 = 4.0;
-/// A command of at least this strength must move the wheel ...
+/// Rolling, the wheel returns to the centre by itself (ATS, 2026-12-15: time constant 1.8 to
+/// 2.6 s, measured up to 3 degrees and 5 m/s). Holding an angle then takes a steady command; the
+/// regulator learns it from the error that stays. Per degree of error and second, at a turn rate
+/// of 20 degrees per second (scaled with the rate) ...
+const HOLD_PER_DEG_S: f32 = 0.12;
+const HOLD_RATE: f32 = 20.0;
+/// ... and at most this much, so that a wrong guess cannot turn the wheel on its own.
+const HOLD_MAX: f32 = 0.3;
+/// The wheel counts as on its way to the angle from this speed (degrees per second).
+const STILL_DEG_PER_S: f32 = 1.5;
+/// A command of at least this strength must move the wheel, if the angle is still this far off
+/// (otherwise the wheel is held where it should be, against its own return) ...
 const STRONG_COMMAND: f32 = 0.2;
+const FAR_DEG: f32 = 3.0;
 /// ... by at least this share of what the turn rate promises per tick, at least once ...
 const MIN_PROGRESS: f32 = 0.15;
 /// ... within this long, or the wheel counts as not answering (the pipe is not delivering, the
@@ -38,8 +50,14 @@ pub struct RateSteering {
     /// The wheel angle and the command of the previous tick.
     last: Option<(f32, f32)>,
     wrong_deg: f32,
-    /// How long strong commands have not moved the wheel.
+    /// How long strong commands have not moved the wheel although it is far from its angle.
     idle_s: f32,
+    /// The steady command that holds the angle against the wheel's own return.
+    hold: f32,
+    /// The angle was far off at the last tick.
+    far: bool,
+    /// Wanted angle minus measured angle at the last tick.
+    error: f32,
 }
 
 /// Why the regulation gave up. Either way the command is 0 and steering stops.
@@ -62,14 +80,24 @@ impl RateSteering {
         if !desired.is_finite() || !wheel_deg.is_finite() {
             self.last = None;
             self.idle_s = 0.0;
+            self.hold = 0.0;
             return Ok(0.0);
         }
         if let Some((last, sent)) = self.last
             && sent.abs() >= JUDGED_COMMAND
         {
             let moved = (wheel_deg - last) * sent.signum();
-            self.wrong_deg = (self.wrong_deg - moved).max(0.0);
-            if sent.abs() >= STRONG_COMMAND {
+            // Against the command is only wrong if it is also away from the angle wanted: a
+            // wheel that returns to the centre by itself, towards that angle, is not reversed.
+            let away = (wheel_deg - last) * self.error.signum() < 0.0;
+            self.wrong_deg = if moved >= 0.0 {
+                (self.wrong_deg - moved).max(0.0)
+            } else if away {
+                self.wrong_deg - moved
+            } else {
+                self.wrong_deg
+            };
+            if sent.abs() >= STRONG_COMMAND && self.far {
                 let promised = sent.abs() * turn_rate * DT;
                 self.idle_s = if moved >= MIN_PROGRESS * promised {
                     0.0
@@ -92,10 +120,28 @@ impl RateSteering {
         // it used to bound is bounded here.
         let target = desired.clamp(-STEERING_LIMIT, STEERING_LIMIT) * MAX_WHEEL_DEG;
         let error = target - wheel_deg;
+        self.far = error.abs() >= FAR_DEG;
+        self.error = error;
         let command = if error.abs() <= DEAD_BAND_DEG {
-            0.0
+            self.hold
         } else {
-            (error * LOOP_PER_S / turn_rate).clamp(-MAX_COMMAND, MAX_COMMAND)
+            // A held command that points the wrong way (the target changed, or the wheel
+            // overshot) is dropped at once and learned again.
+            if self.hold * error < 0.0 {
+                self.hold = 0.0;
+            }
+            let wanted = error * LOOP_PER_S / turn_rate + self.hold;
+            // Not while the wheel is on its way to the angle and the command is not at its limit:
+            // the error would only wind it up. A wheel that stands, or runs away from the
+            // angle (its own return), is what this learns.
+            let on_its_way = self.last.is_some_and(|(last, _)| {
+                (wheel_deg - last) / DT * error.signum() >= STILL_DEG_PER_S
+            });
+            if !on_its_way && wanted.abs() < MAX_COMMAND {
+                self.hold = (self.hold + HOLD_PER_DEG_S * HOLD_RATE / turn_rate * error * DT)
+                    .clamp(-HOLD_MAX, HOLD_MAX);
+            }
+            wanted.clamp(-MAX_COMMAND, MAX_COMMAND)
         };
         self.last = Some((wheel_deg, command));
         Ok(command)
@@ -115,6 +161,7 @@ impl RateSteering {
             // Hands off: nothing turns the wheel. It is not brought back to the centre.
             if pilot.hands_off() || pilot.wants_disarm() {
                 self.last = None;
+                self.hold = 0.0;
                 return 0.0;
             }
             match wheel_deg.map(|wheel| self.step(desired, wheel, turn_rate)) {
@@ -128,6 +175,7 @@ impl RateSteering {
                         _ => Stop::InvalidTelemetry,
                     });
                     self.last = None;
+                    self.hold = 0.0;
                     0.0
                 }
             }
@@ -314,5 +362,44 @@ mod tests {
         assert_eq!((pilot.target_slew(), pilot.speed_cap()), (None, None));
         pilot.set_wheel_speed(Some(f32::NAN));
         assert_eq!(pilot.speed_cap(), None);
+    }
+
+    /// ATS, rolling: the wheel also returns to the centre by itself (time constant 1.8 to 2.6 s).
+    #[test]
+    fn an_angle_is_held_against_the_wheel_returning_by_itself() {
+        for tau in [2.6, 1.8] {
+            let mut steering = RateSteering::default();
+            let mut queue = std::collections::VecDeque::from(vec![0.0_f32; 3]);
+            let mut wheel = 0.0_f32;
+            let mut at_the_end = Vec::new();
+            for tick in 0..750 {
+                let command = steering.step(0.2, wheel, MEASURED).unwrap();
+                assert!(command.abs() <= MAX_COMMAND);
+                assert!(steering.hold.abs() <= HOLD_MAX);
+                queue.push_back(command);
+                wheel += queue.pop_front().unwrap_or(0.0) * MEASURED * DT - wheel / tau * DT;
+                if tick >= 500 {
+                    at_the_end.push(wheel);
+                }
+            }
+            // 8 degrees wanted; held within a degree, and not given up.
+            assert!(
+                at_the_end.iter().all(|w| (w - 8.0).abs() < 1.0),
+                "{tau}: {at_the_end:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_was_learned_is_dropped_when_steering_stops() {
+        let mut steering = RateSteering::default();
+        let mut wheel = 0.0_f32;
+        for _ in 0..200 {
+            let c = steering.step(0.2, wheel, MEASURED).unwrap();
+            wheel += c * MEASURED * DT - wheel / 2.0 * DT;
+        }
+        assert!(steering.hold > 0.0);
+        assert_eq!(steering.step(f32::NAN, wheel, MEASURED), Ok(0.0));
+        assert_eq!(steering.hold, 0.0);
     }
 }

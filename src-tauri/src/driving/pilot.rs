@@ -1053,6 +1053,9 @@ mod tests {
         /// A semantical device instead: the value turns the wheel, this many degrees per
         /// second per unit.
         pub(super) turns_deg_per_s: Option<f32>,
+        /// With a turning device: the wheel returns to the centre by itself with this time
+        /// constant (s), as ATS does while rolling.
+        pub(super) centres_in_s: Option<f32>,
         power: f32,
         /// The truck's own wheelbase and wheel angle at full input.
         wheelbase: f32,
@@ -1075,6 +1078,7 @@ mod tests {
                 steering_sign: 1.0,
                 wheel_gain: 1.0,
                 turns_deg_per_s: None,
+                centres_in_s: None,
                 power: 1.0,
                 wheelbase: VehicleModel::default().wheelbase_m,
                 max_wheel_deg: MAX_WHEEL_DEG,
@@ -1099,7 +1103,10 @@ mod tests {
             match self.turns_deg_per_s {
                 None => self.wheel_deg += (aimed - self.wheel_deg) * (DT / 0.2),
                 Some(rate) => {
-                    self.wheel_deg = (self.wheel_deg + steering * rate * DT)
+                    let back = self
+                        .centres_in_s
+                        .map_or(0.0, |tau| -self.wheel_deg / tau * DT);
+                    self.wheel_deg = (self.wheel_deg + steering * rate * DT + back)
                         .clamp(-self.max_wheel_deg, self.max_wheel_deg);
                 }
             }

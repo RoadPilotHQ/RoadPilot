@@ -1,7 +1,7 @@
 /** Synthetic recordings with known values. No game data. */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { channel, decodeText, judge, measureStep, parseMeasureLog, slope, steeringReport } from './steeringRate.mjs'
+import { channel, decodeText, judge, measureStep, parseAllSteps, parseMeasureLog, rollingReport, slope, steeringReport } from './steeringRate.mjs'
 
 const T0 = 1_800_000_000_000_000 // unix microseconds
 const DT = 33_333
@@ -189,4 +189,68 @@ test('a measured spread of about 15 percent still gives the rate', () => {
   assert.equal(report.verdict, 'proportional', JSON.stringify(report))
   assert.equal(report.suggestedTurnRateDegPerS, 20)
   assert.ok(report.spreadRelative < 0.2)
+})
+
+/** A rolling truck: +0.1 for 1 s, neutral 6 s, -0.1 for 1 s, neutral 6 s. The wheel returns to the centre with `tau`. */
+function rolling({ tau = null, manualAt = null, speed = 4 }) {
+  const steps = [[0.1, 1], [0, 6], [-0.1, 1], [0, 6]]
+  let t = T0 + 2_000_000
+  const timed = steps.map(([value, seconds]) => {
+    const s = { value, startUs: t }
+    t += seconds * 1e6
+    return s
+  })
+  const records = []
+  let deg = 0
+  for (let us = T0; us < t + 1e6; us += DT) {
+    const v = valueAt(timed, us - 100_000)
+    deg += v * 20 * (DT / 1e6) - (tau ? (deg / tau) * (DT / 1e6) : 0)
+    const manual = manualAt !== null && us >= manualAt && us < manualAt + 300_000
+    records.push({
+      type: 'frame',
+      unixUs: us,
+      paused: false,
+      frame: {
+        inputs: { steeringInput: manual ? -1 : valueAt(timed, us) === 0 ? 0 : Math.sign(valueAt(timed, us)) },
+        motion: { wheelSteeringRot: deg / 360 },
+        truck: { speedMps: speed },
+      },
+    })
+  }
+  const log = timed.map((s, i) => `${Math.round(s.startUs / 1000)} step ${i + 1}: throttle 0.00 brake 0.00 steering ${s.value >= 0 ? '+' : ''}${s.value.toFixed(2)}`).join('\n') + '\ndone, disarmed\n'
+  return { records, log }
+}
+
+test('a wheel that returns by itself while rolling is found, with its time constant', () => {
+  const { records, log } = rolling({ tau: 2 })
+  const r = rollingReport(records, log, { lastStepS: 6 })
+  assert.equal(r.verdict, 'returnsByItself', JSON.stringify(r))
+  const used = r.stretches.filter((s) => s.usable)
+  assert.ok(used.length >= 1)
+  for (const s of used) assert.ok(Math.abs(s.timeConstantS - 2) < 0.4, `${s.timeConstantS}`)
+})
+
+test('a wheel that keeps its angle while rolling is found', () => {
+  const { records, log } = rolling({ tau: null })
+  const r = rollingReport(records, log, { lastStepS: 6 })
+  assert.equal(r.verdict, 'holdsItsAngle', JSON.stringify(r))
+})
+
+test('a keyboard input of the player during neutral is not taken for the wheel', () => {
+  const { records, log } = rolling({ tau: null, manualAt: T0 + 2_000_000 + 4_000_000 })
+  const r = rollingReport(records, log, { lastStepS: 6 })
+  assert.ok(r.excludedFrames > 0)
+  // The stretches around the input are used separately; none of them contains it.
+  for (const s of r.stretches.filter((x) => x.usable)) assert.ok(s.behaviour !== 'other', JSON.stringify(s))
+})
+
+test('a standing truck says nothing about a rolling wheel', () => {
+  const { records, log } = rolling({ tau: 2, speed: 0 })
+  assert.equal(rollingReport(records, log, { lastStepS: 6 }).verdict, 'inconclusive')
+})
+
+test('the last step is left out unless its length is given', () => {
+  const { log } = rolling({})
+  assert.equal(parseAllSteps(log).length, 3)
+  assert.equal(parseAllSteps(log, 6).length, 4)
 })

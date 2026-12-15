@@ -111,6 +111,8 @@ Within this measurement the recorder does not change control timing. Not measure
 
 ## Open manual tests in ATS
 
+The step-by-step guide, with abort and pass criteria and the part each simulated test covers, is [phase-8c-ats-checklist.md](phase-8c-ats-checklist.md). Added since: `every_kind_of_end_takes_live_output_away` (M5), `live_output_stays_on_for_two_minutes_while_everything_answers` (M1), `a_second_drive_after_a_stop_starts_without_restarting` (M4). M2, and the ATS side of M3 and M6, can only be shown in the game.
+
 Only after you have reviewed this report. Run them after [the Phase 8B safety tests](phase-8b-wp2-safety-tests.md), with its preparation and abort criteria.
 
 | #   | Do                                                                                              | Expected                                               | Result |
