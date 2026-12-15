@@ -12,7 +12,7 @@ Set before starting RoadPilot:
 | Variable                       | Value                                                                      |
 | ------------------------------ | -------------------------------------------------------------------------- |
 | `ROADPILOT_INPUT`              | `semantic` (anything else: the generic plugin)                             |
-| `ROADPILOT_STEERING_TURN_RATE` | how fast the wheel turns, in degrees per second at a value of 1; 40 to 300 |
+| `ROADPILOT_STEERING_TURN_RATE` | how fast the wheel turns, in degrees per second at a value of 1; 10 to 300; measured in ATS: **20** |
 
 Without a valid turn rate no drive starts ("steering turn rate has not been measured"). The log
 names the method in use.
@@ -35,35 +35,66 @@ Each plugin takes only its own protocol version, so a wrong combination does not
 The pilot still asks for a wheel position. `driving/rate_steering.rs` turns it into a turning
 command from the measured wheel angle:
 
-- command = (wanted angle - measured angle) x 2.4 / turn rate, at most 0.4, none within 0.3 degrees;
+- command = (wanted angle - measured angle) x 2.4 / turn rate, at most 0.4 (the strongest value that was measured), none within 0.3 degrees;
 - the wanted angle is bounded to 20 degrees, which the pipeline's steering limit bounds in the
   generic case;
 - after a stop for takeover or faulty steering, and at every release, the command is 0;
-- if the wheel moves 12 degrees against the commands, the truck is stopped ("steering reversed").
+- if the wheel moves 4 degrees against the commands, the truck is stopped ("steering reversed").
   The pilot's own reversal check ignores a wheel that is on its way back from the other side,
-  for this plugin only.
+  for this plugin only;
+- if commands of 0.2 or more do not move the wheel (not even 15 % of what the rate promises,
+  for a whole second: pipe not delivering, game paused, telemetry frozen), the truck is stopped
+  ("steering ineffective") and the command is 0;
+- without a wheel angle the command is 0 and the truck is stopped (invalid telemetry);
+- the pilot knows how fast the wheel can turn (0.4 x rate = 8 degrees per second): its steering
+  target changes no faster than that, it has no trim on top of this regulation, and its speed
+  is capped so that the wheel can reach 20 degrees within the shortest lookahead (7 m): at the
+  measured rate 10 km/h (2.8 m/s). In the simulation, without this the truck leaves the road
+  at 20 km/h and above on 30 m curves; with it the line holds within 0.3 m.
+
+## What ATS does with a semantical steering value (measured 2026-12-15)
+
+A planned run of `roadpilot-input-measure steering` with the truck standing, recorded by RoadPilot
+(`roadpilot-20261215-104458Z`, evaluated with `tools/drive-analysis` and independently with a
+separate script; both agree). Eight steps of +/-0.05, 0.1, 0.2 and 0.4, each followed by 0.
+
+| Finding                             | Measured                                                                         |
+| ----------------------------------- | -------------------------------------------------------------------------------- |
+| What the value is                   | **A turning speed, proportional to the value.** Not a position, not a held key   |
+| Turn rate                           | 17.8 to 21.0 degrees per second per unit, median 20.1 (spread 16 %)              |
+| Rate at the steps                   | 1.0, 1.9 / 2.0, 3.8 / 4.2, 7.1 / 8.1 degrees per second for 0.05, 0.1, 0.2, 0.4  |
+| Sign                                | A positive value raises `wheelSteeringRot`, a negative lowers it, equally fast   |
+| Wheel angle                         | `wheelSteeringRot` x 360; `steeringEffective` = angle / 40.5 (full lock about 40) |
+| Dead time                           | 0.04 to 0.14 s until it moves (about 3 ticks); a fit of the ramp, not a threshold |
+| At neutral                          | The wheel **stops** (0.0 to 0.4 degrees of run-on) and **stays**: no drift in 2.5 s |
+| Saturation                          | None seen; the largest excursion was 7.5 degrees (limit of the test, not of the wheel) |
+| Noise                               | Residual of the ramp fit 0.01 to 0.1 degrees                                      |
+| `steeringInput` in the telemetry    | +/-1 whatever the value: it shows the sign only; **it is not the magnitude**. Use the wheel angle |
+| Standing truck                      | Speed under 0.00002 m/s throughout                                                |
+
+So the earlier assumption of a proportional rate was right, but the rate is **much lower**
+than the 40 to 300 degrees per second the controller was built for: at the strongest command
+(0.4) the wheel turns 8 degrees per second, and 20 degrees take 2.5 s.
+
+Not measured: values above 0.4 (proportionality there is unproven, so none is sent), the rolling
+truck (auto-centring while moving), ETS2, and the effect of the game's steering settings. The
+spread between steps is about 16 %; the controller regulates the measured angle, so it
+tolerates that (tested up to a third off either way).
 
 ## What the simulation shows, and what it does not
 
 With a wheel that turns at a constant rate and answers three ticks late, the truck holds its line
-(about 0.25 m) through curves of 30 m radius at 30 km/h when the configured rate matches the true
-one, or is somewhat off at the ends of the tested range (true 55 told 60, true 190 told 160).
-
-Not covered, because it is unknown:
-
-- **The turn rate**, and whether it is proportional to the value at all. If the game treats the
-  value like a held key, this regulation will not fit and has to be replaced.
-- The delay in the game, auto-centring while rolling, and the effect of the game's steering
-  settings.
-- Anything in ATS or ETS2. No drive through this plugin has happened.
+through curves of 30 m radius when the configured rate matches the true one or is a third off
+(simulated from 12 to 120 degrees per second). At the measured 20 degrees per second the speed
+is capped at 10 km/h (see above). A simulation says nothing about the game itself.
 
 ## Verification status
 
 | What                               | Automated | Simulated       | ATS                           | ETS2         |
 | ---------------------------------- | --------- | --------------- | ----------------------------- | ------------ |
 | Protocol, pipe, release rules      | yes       | fake host (SDK) | not verified                  | not verified |
-| Pedals and steering reach the game | -         | -               | tested with the SDK prototype | not verified |
-| Steering regulation                | yes       | yes             | not verified                  | not verified |
+| Pedals and steering reach the game | -         | -               | steering measured standing    | not verified |
+| Steering regulation                | yes       | yes (20 deg/s)  | not verified                  | not verified |
 | Driving a route                    | -         | yes             | not verified                  | not verified |
 
 ## Recordings of 2026-12-15: why the wheel did not move
@@ -128,7 +159,7 @@ The report states `verdict` and, only when it is `proportional`, `suggestedTurnR
 | -------------------------------- | -------------------------------------------------------------------------- |
 | `proportional`                   | At least 3 valid steps, same sign, rates per unit agree within 25 %        |
 | `directionOnly`                  | The wheel turns at one speed whatever the value (a held key): do not use   |
-| `notProportional`, `outOfRange`  | No usable rate (the accepted range is 40 to 300 degrees per second)        |
+| `notProportional`, `outOfRange`  | No usable rate (the accepted range is 10 to 300 degrees per second)        |
 | `noEffect`                       | The wheel did not move: nothing reached the game, check `channel`          |
 | `noValidStep`, `tooFewMovedSteps`, `noSteps` | Truck moving, frames missing or paused, or too little data     |
 
@@ -148,21 +179,14 @@ when a pipe existed. RoadPilot-SDK `e81df6e` fixes both: test DLLs are named `*-
 and "ready" needs the pipe. The installed DLL has to be replaced from `build\Release` by the
 player.
 
-## Next: measure, then drive
+## Next
 
-Both steps send real inputs and are done by the player, never automatically.
-
-1. **Install.** Close ATS. Copy `roadpilot-input-semantic.dll` (RoadPilot-SDK
-   `build\Release`) to `<ATS>\bin\win_x64\plugins\`. Delete `roadpilot-semantic-proto.dll`
-   there: it is the old prototype. Never copy from `build\test-plugin`: those are test builds
-   (`*-TEST-ONLY.dll`) on test pipes. Check the ATS log after the start: it must contain
-   `listening on \\.\pipe\roadpilot-input-v3` for the semantical plugin (and `-v1` for the
-   generic one). `cannot create pipe` or `TEST BUILD` means no client can connect.
-2. **Measure.** Start ATS, truck standing, parking brake on, neutral gear. Start RoadPilot
-   without the variables, live output off, and start the diagnostic recording. Run
-   `roadpilot-input-measure steering`, switch to the game, then stop the recording.
-3. Optionally `roadpilot-input-measure rolling` while you keep the truck rolling slowly on free
-   ground.
-4. **Evaluate** the recording: effective steering and wheel angle against the sent steps give
-   the turn rate, delay and auto-centring.
-5. Only then set the variables and plan a first slow drive with live output.
+1. **Optional stationary measurement above 0.4**: `roadpilot-input-measure steering` sends 0.4 at
+   most. A faster wheel (and with it more than 10 km/h on tight curves) needs steps of 0.6 and
+   1.0 and the evaluation of this document; `MAX_COMMAND` and the pipeline's steering limit
+   (`control_app.rs`, 0.5) would have to be raised then, and not before.
+2. **Rolling truck**: `roadpilot-input-measure rolling` (slowly, free ground, player in control)
+   for auto-centring.
+3. **First drive**, by the player only: set `ROADPILOT_INPUT=semantic` and
+   `ROADPILOT_STEERING_TURN_RATE=20`, live output off at the start, a straight, empty road, hands
+   near the wheel, 10 km/h. Live output is never on after a start.

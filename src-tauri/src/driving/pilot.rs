@@ -464,6 +464,8 @@ pub struct Pilot {
     /// Seconds the wheels have disagreed with, or ignored, the command.
     reversed_s: f32,
     turns_the_wheel: bool,
+    target_slew_per_s: Option<f32>,
+    speed_cap_mps: Option<f32>,
     last_wheel_deg: Option<f32>,
     ineffective_s: f32,
     override_s: f32,
@@ -649,6 +651,9 @@ impl Pilot {
         }
 
         let mut target = self.settings.target_mps.max(0.0);
+        if let Some(cap) = self.speed_cap_mps {
+            target = target.min(cap);
+        }
         let mut phase = Phase::Cruising;
         let mut steering_target = 0.0;
         let mut offset_m = 0.0;
@@ -844,6 +849,32 @@ impl Pilot {
         self.turns_the_wheel = turns;
     }
 
+    /// How fast the wheel can be turned at most, in degrees per second (a device that turns
+    /// the wheel). The pilot then does not ask for a position the wheel cannot reach in time,
+    /// and drives no faster than lets the wheel reach its largest angle within the shortest
+    /// lookahead. `None`: a device that positions the wheel, nothing changes.
+    pub(super) fn set_wheel_speed(&mut self, deg_per_s: Option<f32>) {
+        let deg_per_s = deg_per_s.filter(|d| d.is_finite() && *d > 0.0);
+        self.target_slew_per_s = deg_per_s.map(|d| d / MAX_WHEEL_DEG);
+        self.speed_cap_mps =
+            deg_per_s.map(|d| MIN_LOOKAHEAD_M * d / (STEERING_LIMIT * MAX_WHEEL_DEG));
+    }
+
+    #[cfg(test)]
+    pub(super) fn stop_reason(&self) -> Option<Stop> {
+        self.stop
+    }
+
+    #[cfg(test)]
+    pub(super) fn target_slew(&self) -> Option<f32> {
+        self.target_slew_per_s
+    }
+
+    #[cfg(test)]
+    pub(super) fn speed_cap(&self) -> Option<f32> {
+        self.speed_cap_mps
+    }
+
     pub(super) fn emergency_stopping(&self) -> bool {
         self.stop == Some(Stop::Emergency)
     }
@@ -981,11 +1012,14 @@ impl Pilot {
             self.trim = 0.0;
             return 0.0;
         }
-        let max_step = 0.6 * DT;
+        let max_step = self.target_slew_per_s.unwrap_or(0.6) * DT;
         self.steering += (target - self.steering).clamp(-max_step, max_step);
         // Only while moving and following the route: a standing truck turns its wheels
         // slowly, and a stop must not wind the correction up.
+        // A device that turns the wheel is regulated on the measured angle already; a trim on
+        // top of that would wind up while the wheel is still on its way.
         if let Some(w) = wheel_deg
+            && !self.turns_the_wheel
             && speed > 1.0
             && self.stop.is_none()
             && self.steering.abs() < STEERING_LIMIT

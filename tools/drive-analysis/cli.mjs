@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { analyze, lapPath } from './analyze.mjs'
 import { readLaps } from './lapStore.mjs'
-import { steeringReport } from './steeringRate.mjs'
+import { decodeText, steeringReport } from './steeringRate.mjs'
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -72,7 +72,7 @@ if (command === 'laps') {
     .split('\n')
     .filter((l) => l.trim())
     .map((l) => JSON.parse(l))
-  const log = values.log ? readFileSync(values.log, 'utf8') : null
+  const log = values.log ? decodeText(readFileSync(values.log)) : null
   const report = steeringReport(records, log)
   console.log(JSON.stringify(report, (_, v) => (typeof v === 'number' ? +v.toFixed(3) : v), 2))
 } else {

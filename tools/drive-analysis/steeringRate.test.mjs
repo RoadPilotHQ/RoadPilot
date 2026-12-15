@@ -1,7 +1,7 @@
 /** Synthetic recordings with known values. No game data. */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { channel, judge, measureStep, parseMeasureLog, slope, steeringReport } from './steeringRate.mjs'
+import { channel, decodeText, judge, measureStep, parseMeasureLog, slope, steeringReport } from './steeringRate.mjs'
 
 const T0 = 1_800_000_000_000_000 // unix microseconds
 const DT = 33_333
@@ -103,7 +103,7 @@ test('a wheel that does not move gives no rate', () => {
 })
 
 test('a rate outside the accepted range is not suggested', () => {
-  const { records, log } = recording({ speed: (v) => v * 20 })
+  const { records, log } = recording({ speed: (v) => v * 5 })
   const report = steeringReport(records, log)
   assert.equal(report.verdict, 'outOfRange')
   assert.equal(report.suggestedTurnRateDegPerS, null)
@@ -171,4 +171,22 @@ test('commands that never show in the game are named as such', () => {
 test('a recording from before the method was recorded says so', () => {
   assert.equal(channel([{ type: 'drive', event: 'started' }]).method, 'notRecorded')
   assert.equal(channel([]).method, 'noDrive')
+})
+
+test('a measure log written by PowerShell (UTF-16) is read like plain text', () => {
+  const { log } = recording({ speed: (v) => v * 120 })
+  const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(log, 'utf16le')])
+  assert.equal(decodeText(utf16), log)
+  assert.equal(decodeText(Buffer.from(log, 'utf8')), log)
+  assert.equal(parseMeasureLog(decodeText(utf16)).length, 8)
+})
+
+/** The ATS measurement of 2026-12-15 had per-step rates between 17.8 and 21 degrees per second per unit. */
+test('a measured spread of about 15 percent still gives the rate', () => {
+  const gain = new Map([[0.05, 20.1], [-0.05, 20.1], [0.1, 19.2], [-0.1, 20.5], [0.2, 19.0], [-0.2, 21.0], [0.4, 20.3], [-0.4, 17.9]])
+  const { records, log } = recording({ speed: (v) => (v === 0 ? 0 : v * gain.get(v)) })
+  const report = steeringReport(records, log)
+  assert.equal(report.verdict, 'proportional', JSON.stringify(report))
+  assert.equal(report.suggestedTurnRateDegPerS, 20)
+  assert.ok(report.spreadRelative < 0.2)
 })

@@ -6,8 +6,9 @@ pub const ENV_VAR: &str = "ROADPILOT_INPUT";
 /// How fast the semantical steering turns the wheel: degrees per second at a value of 1, as
 /// measured in the game. Without it no drive starts through the semantical plugin.
 pub const TURN_RATE_ENV_VAR: &str = "ROADPILOT_STEERING_TURN_RATE";
-/// The accepted range of that rate. The simulation holds its line from about 60 to 160.
-pub const TURN_RATES: std::ops::RangeInclusive<u16> = 40..=300;
+/// The accepted range of that rate. Measured in ATS on 2026-12-15: about 20; the simulation
+/// holds its line there and over the whole range.
+pub const TURN_RATES: std::ops::RangeInclusive<u16> = 10..=300;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum InputMethod {
@@ -99,8 +100,10 @@ mod tests {
     fn the_turn_rate_must_be_a_number_in_range() {
         for (text, expected) in [
             ("90", Some(90)),
+            ("20", Some(20)),
+            ("10", Some(10)),
             ("0", None),
-            ("39", None),
+            ("9", None),
             ("301", None),
             ("-90", None),
             ("fast", None),

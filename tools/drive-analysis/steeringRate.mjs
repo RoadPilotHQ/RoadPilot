@@ -9,7 +9,7 @@
  */
 
 /** The accepted range of the turn rate, as in `control/gate/input_method.rs`. */
-export const TURN_RATES = { min: 40, max: 300 }
+export const TURN_RATES = { min: 10, max: 300 }
 /** Below this speed (m/s) the truck counts as standing; measuring needs a standing truck. */
 export const STANDING_MPS = 0.3
 /** The wheel counts as moved from this far (degrees) from where it was. */
@@ -43,6 +43,15 @@ export function slope(points) {
     den += (p.t - mt) ** 2
   }
   return den > 0 ? num / den : null
+}
+
+/** Text of a file as bytes: PowerShell's `>` writes UTF-16 with a byte order mark. */
+export function decodeText(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return Buffer.from(bytes).toString('utf16le').replace(/^\ufeff/, '')
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return Buffer.from(bytes).swap16().toString('utf16le').replace(/^\ufeff/, '')
+  }
+  return Buffer.from(bytes).toString('utf8').replace(/^\ufeff/, '')
 }
 
 /**

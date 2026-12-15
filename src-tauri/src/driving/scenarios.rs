@@ -88,7 +88,7 @@ fn drive_with(points: &[[f32; 2]], target_kmh: f32, start_mps: f32, turns: Optio
     truck.turns_deg_per_s = turns;
     let mut rate = RateSteering::default();
     // The rate the controller is told; the truck's own may differ.
-    let assumed = turns.map_or(0.0, |t| t.clamp(60.0, 160.0));
+    let assumed = turns.map_or(0.0, |t| t.clamp(10.0, 300.0));
     let mut late = std::collections::VecDeque::from([0.0_f32; 3]);
     let (mut pressure, mut sent) = (0.0_f32, 0.0_f32);
     let mut result = Drive {
@@ -373,8 +373,32 @@ fn a_semantical_device_holds_the_line_through_curves_at_unknown_speeds() {
     ]);
     let length = extents.last().unwrap().1;
     // The controller is told the truck's rate, except at the ends, where it is told a wrong one.
-    for turns in [60.0, 80.0, 120.0, 160.0, 55.0, 190.0] {
+    for turns in [20.0, 17.0, 24.0, 12.0, 30.0, 60.0, 120.0] {
         let d = drive_with(&p, 30.0, 0.0, Some(turns));
         well_driven(&format!("semantic {turns}"), &d, length, 6);
     }
+}
+
+/// What ATS measured on 2026-12-15 (docs/input/semantic-integration.md): 20 degrees per second
+/// per unit, and the strongest command is 0.4, so the wheel turns 8 degrees per second at most.
+/// The controller must know that: asked for 30 km/h on a route with 30 m curves, it drives the
+/// speed at which the wheel can still follow, and holds the line.
+#[test]
+fn the_measured_wheel_speed_limits_the_speed_and_the_line_holds() {
+    let (p, extents) = route(&[
+        Straight(150.0),
+        Arc(60.0, 90.0),
+        Straight(80.0),
+        Arc(30.0, -90.0),
+        Straight(60.0),
+        Arc(30.0, 60.0),
+        Arc(30.0, -60.0),
+        Straight(150.0),
+    ]);
+    let length = extents.last().unwrap().1;
+    let d = drive_with(&p, 30.0, 0.0, Some(20.0));
+    well_driven("measured wheel speed", &d, length, 6);
+    let fastest = d.fastest_between(0.0, length);
+    assert!(fastest <= 7.0 * 8.0 / 20.0 + 0.3, "{fastest} m/s");
+    assert!(d.worst_offset < 1.0, "{}", d.worst_offset);
 }
