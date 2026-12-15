@@ -189,6 +189,9 @@ pub enum DriveRecord {
         live: bool,
         pipe: &'static str,
         pipe_writes: u64,
+        /// The semantical regulation of this tick; absent for the generic plugin.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        steering_loop: Option<rate_steering::LoopRecord>,
     },
     Emergency {
         live: bool,
@@ -442,6 +445,8 @@ impl RequestSource for Source {
             live: self.driving.output.is_live(),
             pipe: self.driving.output.pipe().code(),
             pipe_writes: self.driving.output.written(),
+            steering_loop: matches!(self.driving.output.method(), InputMethod::Semantic { .. })
+                .then(|| self.rate.record()),
         });
         self.last
     }

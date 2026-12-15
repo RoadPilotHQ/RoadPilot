@@ -10,6 +10,7 @@
 use super::pilot::{DT, Pilot, Stop};
 use super::vehicle_model::{MAX_WHEEL_DEG, STEERING_LIMIT};
 use crate::control::command::ControlRequest;
+use serde::Serialize;
 
 /// How much of the remaining angle the wheel covers per second. More is unstable with a late
 /// answer, less cannot follow curves.
@@ -58,6 +59,23 @@ pub struct RateSteering {
     far: bool,
     /// Wanted angle minus measured angle at the last tick.
     error: f32,
+    /// The angle wanted at the last tick (degrees).
+    target: f32,
+}
+
+/// What the regulation did at one tick, for the diagnostic recording only: nothing reads it
+/// back.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoopRecord {
+    /// The wheel angle the pilot asked for.
+    pub target_deg: f32,
+    /// Wanted minus measured angle.
+    pub error_deg: f32,
+    /// The turning command sent (-0.4 to 0.4).
+    pub command: f32,
+    /// The part of it that holds the angle against the wheel's own return.
+    pub hold: f32,
 }
 
 /// Why the regulation gave up. Either way the command is 0 and steering stops.
@@ -72,6 +90,17 @@ enum Fault {
 impl RateSteering {
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// The last tick as the recording states it. The command is 0 where steering was released
+    /// or given up.
+    pub fn record(&self) -> LoopRecord {
+        LoopRecord {
+            target_deg: self.target,
+            error_deg: self.error,
+            command: self.last.map_or(0.0, |(_, command)| command),
+            hold: self.hold,
+        }
     }
 
     /// The command that moves the wheel towards `desired` (the steering value as a position,
@@ -122,6 +151,7 @@ impl RateSteering {
         let error = target - wheel_deg;
         self.far = error.abs() >= FAR_DEG;
         self.error = error;
+        self.target = target;
         let command = if error.abs() <= DEAD_BAND_DEG {
             self.hold
         } else {
@@ -317,6 +347,24 @@ mod tests {
         let frozen = wheel;
         let given_up = (0..100).any(|_| steering.step(0.5, frozen, MEASURED).is_err());
         assert!(given_up);
+    }
+
+    #[test]
+    fn the_recording_states_what_the_regulation_did() {
+        let mut steering = RateSteering::default();
+        assert_eq!(steering.record().command, 0.0);
+        let command = steering.step(0.2, 0.0, MEASURED).unwrap();
+        let record = steering.record();
+        assert_eq!(record.command, command);
+        assert_eq!(record.target_deg, 0.2 * MAX_WHEEL_DEG);
+        assert_eq!(record.error_deg, record.target_deg);
+        let json = serde_json::to_value(record).unwrap();
+        for key in ["targetDeg", "errorDeg", "command", "hold"] {
+            assert!(json.get(key).is_some(), "{key}");
+        }
+        // Given up: the command is 0 again.
+        steering.last = None;
+        assert_eq!(steering.record().command, 0.0);
     }
 
     #[test]

@@ -19,10 +19,10 @@ Where the ten steps of a full autonomous cycle stand, what has been shown in ATS
 
 ## What the semantical path changed, and its limits
 
-- A steering value is a turning speed, 20 degrees per second per unit, proportional up to the 0.4 that was measured. At 0.4 the wheel turns 8 degrees per second; 20 degrees take 2.5 s. This is the limit of every curve: the drive is capped to **10 km/h** (shown on the panel as "speed limited to ... km/h").
+- A steering value is a turning speed, about 18.5 degrees per second per unit (configured: 18), proportional up to the 0.4 that was measured. At 0.4 the wheel turns 7.4 degrees per second. This is the limit of every curve: the drive is capped to **10 km/h** (9.07 km/h at the configured 18) (shown on the panel as "speed limited to ... km/h").
 - A faster drive needs the wheel to turn faster, so values above 0.4 must be measured first (stationary, steps 0.6 and 1.0), then `MAX_COMMAND` and the pipeline's steering limit raised. Not before.
 - Safety, in addition to the ones of every drive: a wheel that runs 4 degrees against the commands, or does not follow commands of 0.2 or more for a second, or a missing wheel angle, stops the drive and the command is 0. The plugin's own timeouts and the output gate are unchanged. After a release the wheel keeps its angle (the plugin does not centre it).
-- The plugin is chosen with `ROADPILOT_INPUT=semantic` and `ROADPILOT_STEERING_TURN_RATE=20` before the application starts; otherwise the generic plugin is used. The Driving page shows which. Without a rate no drive starts.
+- The plugin is chosen with `ROADPILOT_INPUT=semantic` and `ROADPILOT_STEERING_TURN_RATE=18` (measured 18.5; see the [Test 001 plan](test-runs/first-autonomous-drive-ats.md)) before the application starts; otherwise the generic plugin is used. The Driving page shows which. Without a rate no drive starts.
 - Live output is off after every start of the application and after every drive.
 
 Still not covered by any plugin: lanes, other traffic, signs and lights, gear changes, trailers.

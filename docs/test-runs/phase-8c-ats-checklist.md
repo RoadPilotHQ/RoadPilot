@@ -2,6 +2,8 @@
 
 For the player to run, in this order, with the **generic plugin** (`roadpilot-input.dll`, no `ROADPILOT_INPUT`). Nothing here has been run: the "simulated" column is `cargo test` and `vitest`, which show that the code follows its rules, not that ATS and Windows behave as assumed. A result is entered only from what was seen.
 
+For the first drive through the semantical plugin, [Test 001](first-autonomous-drive-ats.md) classifies each check (automated, manual before the test, manual with the test).
+
 Run them after the [Phase 8B safety tests](phase-8b-wp2-safety-tests.md) (their preparation and abort criteria apply too).
 
 ## What the simulation covers, and what only ATS can show
