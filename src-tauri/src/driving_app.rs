@@ -6,7 +6,7 @@ use crate::control::status::StateCode;
 use crate::control::supervisor::Command;
 use crate::control_app::{ControlSlot, OutcomeCode};
 use crate::driving::devices::DeviceStatus;
-use crate::driving::pilot::{Path, Settings, Stop, Telemetry};
+use crate::driving::pilot::{Path, Settings, Stop, Telemetry, speed_cap_for};
 use crate::driving::{
     DriveRecord, Driving, DrivingState, EmergencyRecord, MAX_LANE_OFFSET_M, MAX_TARGET_KMH,
     MIN_TARGET_KMH, StopOutcome, driving_state, request_stop,
@@ -53,6 +53,31 @@ pub struct DrivingStatus {
     takeover: TakeoverStatus,
     telemetry: Telemetry,
     emergency: Option<EmergencyRecord>,
+    input: InputStatus,
+}
+
+/// Which input plugin the application writes to, fixed for its run, and what follows from it.
+/// Shown before a start, so that the player sees the channel and its limits.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputStatus {
+    /// `generic` or `semantic`.
+    method: &'static str,
+    /// Semantic only: the configured turn rate in degrees per second at a value of 1.
+    turn_rate_deg_per_s: Option<u16>,
+    /// Semantic only: the speed the wheel speed allows (km/h).
+    speed_cap_kmh: Option<f32>,
+}
+
+fn input_status(driving: &Driving) -> InputStatus {
+    let method = driving.output.method();
+    InputStatus {
+        method: method.code(),
+        turn_rate_deg_per_s: method.turn_rate(),
+        speed_cap_kmh: method.turn_rate().map(|rate| {
+            speed_cap_for(crate::driving::rate_steering::MAX_COMMAND * f32::from(rate)) * 3.6
+        }),
+    }
 }
 
 fn status_of(driving: &Driving, slot: &ControlSlot) -> DrivingStatus {
@@ -92,6 +117,7 @@ fn status_of(driving: &Driving, slot: &ControlSlot) -> DrivingStatus {
         },
         telemetry,
         emergency: driving.last_emergency(),
+        input: input_status(driving),
     }
 }
 
@@ -265,4 +291,37 @@ pub async fn driving_stop(
 ) -> Result<(), String> {
     stop_driving(&driving, &slot, emergency).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::gate::input_method::InputMethod;
+
+    #[test]
+    fn the_status_names_the_input_plugin_and_what_follows_from_it() {
+        let generic = input_status(&Driving::default());
+        assert_eq!(generic.method, "generic");
+        assert_eq!(
+            (generic.turn_rate_deg_per_s, generic.speed_cap_kmh),
+            (None, None)
+        );
+
+        let semantic =
+            |turn_rate| input_status(&Driving::with_input(InputMethod::Semantic { turn_rate }));
+        let unset = semantic(None);
+        assert_eq!(unset.method, "semantic");
+        assert_eq!(
+            (unset.turn_rate_deg_per_s, unset.speed_cap_kmh),
+            (None, None)
+        );
+
+        let measured = semantic(Some(20));
+        assert_eq!(measured.turn_rate_deg_per_s, Some(20));
+        // 8 degrees per second at the strongest command: 10.08 km/h.
+        assert!((measured.speed_cap_kmh.unwrap() - 10.08).abs() < 0.01);
+        let json = serde_json::to_value(&measured).unwrap();
+        assert_eq!(json["turnRateDegPerS"], 20);
+        assert!(json.get("speedCapKmh").is_some());
+    }
 }

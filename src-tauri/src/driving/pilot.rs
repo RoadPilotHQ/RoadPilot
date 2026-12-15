@@ -97,6 +97,12 @@ const ACCEL_GOVERNOR: f32 = 0.4;
 /// Time constant of the measured acceleration's low-pass filter (s).
 const ACCEL_FILTER_S: f32 = 0.3;
 
+/// The speed (m/s) at which a wheel that turns `deg_per_s` at most can still reach its largest
+/// angle within the shortest lookahead.
+pub fn speed_cap_for(deg_per_s: f32) -> f32 {
+    MIN_LOOKAHEAD_M * deg_per_s / (STEERING_LIMIT * MAX_WHEEL_DEG)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     /// Target speed (m/s).
@@ -856,8 +862,7 @@ impl Pilot {
     pub(super) fn set_wheel_speed(&mut self, deg_per_s: Option<f32>) {
         let deg_per_s = deg_per_s.filter(|d| d.is_finite() && *d > 0.0);
         self.target_slew_per_s = deg_per_s.map(|d| d / MAX_WHEEL_DEG);
-        self.speed_cap_mps =
-            deg_per_s.map(|d| MIN_LOOKAHEAD_M * d / (STEERING_LIMIT * MAX_WHEEL_DEG));
+        self.speed_cap_mps = deg_per_s.map(speed_cap_for);
     }
 
     #[cfg(test)]

@@ -83,6 +83,18 @@ export function AutonomyCard() {
         {f.t(`autonomy.state.${state}`)}
       </p>
       <p className="note">{f.t('autonomy.unverified')}</p>
+      {status?.input && (
+        <p className="note autonomy-input">
+          {status.input.method === 'semantic'
+            ? status.input.turnRateDegPerS === null
+              ? f.t('autonomy.input.semanticUnmeasured')
+              : f.t('autonomy.input.semantic', {
+                  rate: f.number(status.input.turnRateDegPerS),
+                  cap: f.number(Math.floor(status.input.speedCapKmh ?? 0)),
+                })
+            : f.t('autonomy.input.generic')}
+        </p>
+      )}
 
       <div className="vehicle-actions">
         <EmergencyStopButton className="control-button autonomy-emergency" />

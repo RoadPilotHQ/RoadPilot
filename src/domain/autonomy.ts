@@ -67,6 +67,15 @@ export interface EmergencyRecord {
   outcome: 'braking' | 'disarmed' | 'unconfirmed'
 }
 
+/** The input plugin written to (fixed for the run of the application) and what follows from it. */
+export interface InputStatus {
+  method: 'generic' | 'semantic'
+  /** Semantic only: degrees per second at a value of 1, as configured. */
+  turnRateDegPerS: number | null
+  /** Semantic only: the speed the wheel speed allows. */
+  speedCapKmh: number | null
+}
+
 export interface DrivingStatus {
   state: DrivingStateCode
   live: boolean
@@ -79,6 +88,7 @@ export interface DrivingStatus {
   laneOffsetM: number
   maxAccelMps2: number
   maxThrottle: number
+  input?: InputStatus
   /** Steering takeover detection: live output needs both sides seen with the game in front. */
   takeover: {
     available: boolean

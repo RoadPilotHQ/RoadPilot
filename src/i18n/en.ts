@@ -763,6 +763,11 @@ export const en = {
   'autonomy.title': 'Autonomous driving',
   'autonomy.off': 'Live output off · sends nothing',
   'autonomy.live': 'LIVE · controls the truck',
+  'autonomy.input.generic': 'Input: generic plugin. It needs a controller bound in the game.',
+  'autonomy.input.semantic':
+    'Input: semantic plugin, no setup in the game. Wheel turn rate {rate} deg/s per unit; the speed is limited to {cap} km/h so that the wheel can follow.',
+  'autonomy.input.semanticUnmeasured':
+    'Input: semantic plugin, but no turn rate is set: no drive will start.',
   'autonomy.unverified':
     'Experimental. It follows the road centre line with an offset and sees no traffic, lights or signs. Keep your hands ready.',
   'autonomy.emergency': 'Emergency stop',

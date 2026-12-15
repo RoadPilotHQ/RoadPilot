@@ -44,11 +44,13 @@ async function open(
   refusal: { startRefusal?: DrivingStatus['startRefusal']; refuseActivation?: boolean } = {},
   stop: DrivingStatus['telemetry']['stop'] = null,
   live = true,
+  input: DrivingStatus['input'] = undefined,
 ) {
   const driving: DrivingBridge = {
     status: vi.fn(async () => ({
       ...status,
       live,
+      input,
       takeover,
       startRefusal: refusal.startRefusal,
       telemetry: { ...status.telemetry, stop },
@@ -215,4 +217,35 @@ it('says why the controller refused to start', async () => {
   expect(card().getByRole('alert').textContent).toContain(
     'Start refused: A closed lap starts at its start line.',
   )
+})
+
+it('shows which input plugin is written to and what limits the speed', async () => {
+  const semantic: DrivingStatus['input'] = {
+    method: 'semantic',
+    turnRateDegPerS: 20,
+    speedCapKmh: 10.3,
+  }
+  const { card } = await open(undefined, {}, null, true, semantic)
+  expect(card().getByText(/semantic plugin, no setup in the game/)).toBeTruthy()
+  expect(card().getByText(/20 deg\/s per unit; the speed is limited to 10 km\/h/)).toBeTruthy()
+})
+
+it('says so when the semantic plugin has no turn rate', async () => {
+  const unset: DrivingStatus['input'] = {
+    method: 'semantic',
+    turnRateDegPerS: null,
+    speedCapKmh: null,
+  }
+  const { card } = await open(undefined, {}, null, true, unset)
+  expect(card().getByText(/no turn rate is set: no drive will start/)).toBeTruthy()
+})
+
+it('names the generic plugin', async () => {
+  const generic: DrivingStatus['input'] = {
+    method: 'generic',
+    turnRateDegPerS: null,
+    speedCapKmh: null,
+  }
+  const { card } = await open(undefined, {}, null, true, generic)
+  expect(card().getByText(/generic plugin/)).toBeTruthy()
 })
