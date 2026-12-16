@@ -91,13 +91,14 @@ fn log_start(method: InputMethod, source: &str) {
         Level::Info,
         "APP",
         format!(
-            "RoadPilot {} gestartet ({} Build)",
+            "RoadPilot {} gestartet ({} Build, Stand {})",
             env!("CARGO_PKG_VERSION"),
             if cfg!(debug_assertions) {
                 "Debug"
             } else {
                 "Release"
             },
+            journal::BUILD,
         ),
     );
     journal::note(
@@ -158,7 +159,9 @@ pub fn run() {
                 .unwrap_or_else(|_| PathBuf::from("."))
                 .join("RoadPilot");
             // The activity log of this run, from here to the exit.
-            app.manage(Journal::start(&folder.join("logs"), feed.clone()));
+            let activity = Journal::start(&journal::log_folders(app), feed.clone());
+            activity.install();
+            app.manage(activity);
             let previous = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |panic| {
                 journal::note(Level::Error, "APP", format!("Programmfehler: {panic}"));

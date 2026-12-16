@@ -1,4 +1,32 @@
+/// Which sources this program was built from, so that a running program can say so: the commit,
+/// with `+` if tracked files differed from it when this script last ran.
+fn build_id() {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    };
+    let commit = git(&["rev-parse", "--short=12", "HEAD"]).unwrap_or_else(|| "unknown".into());
+    let changed =
+        git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
+    println!(
+        "cargo:rustc-env=ROADPILOT_BUILD={commit}{}",
+        if changed { "+" } else { "" }
+    );
+    // Run again after a commit or checkout, and when sources change. A path that does not
+    // exist would make the script run every time.
+    for path in ["../.git/logs/HEAD", "../.git/index", "src", "../src"] {
+        if std::path::Path::new(path).exists() {
+            println!("cargo:rerun-if-changed={path}");
+        }
+    }
+}
+
 fn main() {
+    build_id();
     let mut attributes = tauri_build::Attributes::new();
     if embeds_manifest_with_linker() {
         // tauri-build embeds its default application manifest (the Common Controls v6

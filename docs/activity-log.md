@@ -7,6 +7,30 @@ shows its newest lines without the high-rate ones and names the file.
 Lines are `[HH:MM:SS.mmm] CATEGORY: text`, with ` WARNUNG` or ` FEHLER` after the category.
 Times are UTC, the text is German.
 
+## When the file is created, and where errors show
+
+The file is created, with its first line, while the application starts; no page, drive or live
+output is needed. The Logs page only reads it. The folder is the Documents folder Windows
+reports, also when that is moved. If nothing can be written there, the log goes into the
+application's local data folder (`%LOCALAPPDATA%\com.roadpilothq.roadpilot\logs`). Failures to
+create or write the file are shown on the Logs page with their reason.
+
+The first line and the Logs page name the commit the program was built from (`+`: with
+uncommitted changes).
+
+## "There is no `logs` folder"
+
+The running program is older than the log. On 2026-12-16 `start-semantic.ps1` started a release
+build of 16:22, an hour before the log was committed (`f199403`): it starts whatever was built
+last. Recordings existed because the recorder is older. Close RoadPilot and build again:
+
+```powershell
+npm run tauri -- build --no-bundle
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\start\start-semantic.ps1
+```
+
+The start script now refuses a build that is older than the sources.
+
 ## Categories
 
 | Category                                                                | Content                                                                                                                       |
@@ -45,12 +69,15 @@ The plugin status query and the changed live output path (the pipe is now opened
 too) have **only been tested against test pipes**. They have **not** been verified with ATS or
 with the real input plugin, and the desktop application has not been started with this change.
 
+Creating the log file, the fallback folder and the Windows Documents folder are covered by
+automated tests.
+
 Open checks:
 
 - The real plugin accepts the read and write connection and answers the status query.
 - Commands, disarm and release behave as before while the plugin is being asked.
 - The `PLUGIN`, `STEERING` and `PEDALS` lines of a real drive match what the truck does.
-- The Logs page in the running application, and the automatic start of the raw recording.
+- The log file and the Logs page in the running application, and the automatic start of the raw recording.
 
 ## Limits
 

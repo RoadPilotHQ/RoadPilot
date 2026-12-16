@@ -9,9 +9,14 @@ const REFRESH_MS = 1000
 
 const defaultReader = createDefaultActivityReader()
 
-/** The activity log, read every second. `available` is false outside the desktop application. */
+/**
+ * The activity log, read every second. `available` is false outside the desktop application;
+ * `error` says why the last reading failed.
+ */
 export function useActivityLog(read: ActivityReader | null = defaultReader) {
   const [log, setLog] = useState<ActivityLog | null>(null)
+
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!read) return
@@ -19,10 +24,14 @@ export function useActivityLog(read: ActivityReader | null = defaultReader) {
     const refresh = () =>
       void read()
         .then((next) => {
-          if (active) setLog(next)
+          if (!active) return
+          setLog(next)
+          setError(null)
         })
         // The last lines stay; the next round asks again.
-        .catch(() => {})
+        .catch((reason: unknown) => {
+          if (active) setError(String(reason))
+        })
     refresh()
     const timer = setInterval(refresh, REFRESH_MS)
     return () => {
@@ -31,5 +40,5 @@ export function useActivityLog(read: ActivityReader | null = defaultReader) {
     }
   }, [read])
 
-  return { available: read !== null, log }
+  return { available: read !== null, log, error }
 }

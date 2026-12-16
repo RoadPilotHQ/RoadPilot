@@ -583,6 +583,9 @@ export const en = {
   'activity.empty': 'No entries yet.',
   'activity.file': 'Complete log of this run: {path}',
   'activity.noFile': 'The log file could not be created; only these lines are kept.',
+  'activity.problem': 'Problem with the log file: {detail}',
+  'activity.unreadable': 'The activity log cannot be read: {detail}',
+  'activity.build': 'Program built from {build}.',
   'activity.note':
     'Written in German, times in UTC, newest first. Steering, pedal and vehicle values of every control step are in the file only.',
   'logs.title': 'Session log',

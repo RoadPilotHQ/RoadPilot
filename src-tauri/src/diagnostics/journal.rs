@@ -26,6 +26,7 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{Manager, Runtime};
 
 /// Entries the queue holds; a drive produces about 80 a second.
 const QUEUE_CAPACITY: usize = 8_192;
@@ -94,22 +95,26 @@ struct Sender {
     dropped: AtomicU64,
 }
 
-/// Set once, when the application starts its log. Without it (tests) every note is a no-op.
-static SENDER: OnceLock<Sender> = OnceLock::new();
+impl Sender {
+    fn send(&self, input: Input) {
+        let stamped = Stamped {
+            at: Instant::now(),
+            wall: SystemTime::now(),
+            input,
+        };
+        if self.tx.try_send(stamped).is_err() {
+            self.dropped.fetch_add(1, SeqCst);
+        }
+    }
+}
+
+/// The log of the running application. Without it (tests) every note is a no-op.
+static SENDER: OnceLock<Arc<Sender>> = OnceLock::new();
 
 /// Hands an entry to the log. Never blocks.
 pub fn send(input: Input) {
-    if let Some(sender) = SENDER.get()
-        && sender
-            .tx
-            .try_send(Stamped {
-                at: Instant::now(),
-                wall: SystemTime::now(),
-                input,
-            })
-            .is_err()
-    {
-        sender.dropped.fetch_add(1, SeqCst);
+    if let Some(sender) = SENDER.get() {
+        sender.send(input);
     }
 }
 
@@ -153,10 +158,39 @@ pub fn observe_control(next: Arc<dyn LogObserver>) -> Arc<dyn LogObserver> {
 }
 
 type Recent = Arc<Mutex<VecDeque<String>>>;
+/// Why the log is not (completely) on disk where it belongs.
+type Problem = Arc<Mutex<Option<String>>>;
+
+/// The commit the program was built from, see `build.rs`.
+pub const BUILD: &str = env!("ROADPILOT_BUILD");
+
+fn set_problem(problem: &Problem, text: String) {
+    // Also for a console, where there is one.
+    eprintln!("RoadPilot: activity log: {text}");
+    *problem.lock().unwrap_or_else(PoisonError::into_inner) = Some(text);
+}
+
+/// Where the log may go, the preferred folder first: `RoadPilot\logs` in the user's Documents
+/// folder, as Windows reports it (also when it is moved, for example into OneDrive), and the
+/// application's local data folder if nothing can be written there.
+pub fn log_folders<R: Runtime>(app: &impl Manager<R>) -> Vec<PathBuf> {
+    let paths = app.path();
+    [
+        paths
+            .document_dir()
+            .map(|d| d.join("RoadPilot").join("logs")),
+        paths.app_local_data_dir().map(|d| d.join("logs")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
 
 /// The running log, held by the application.
 pub struct Journal {
     path: Option<PathBuf>,
+    problem: Problem,
+    sender: Arc<Sender>,
     recent: Recent,
     stop: Arc<AtomicBool>,
     writer: Mutex<Option<JoinHandle<()>>>,
@@ -167,11 +201,17 @@ pub struct Journal {
 pub struct ActivityLog {
     /// The file of this run; `None` if it could not be created.
     pub path: Option<String>,
+    /// What went wrong with the file, for the Logs page to show.
+    pub problem: Option<String>,
+    /// The commit this program was built from.
+    pub build: &'static str,
     /// The newest lines, oldest first, without the high-rate ones.
     pub lines: Vec<String>,
 }
 
-fn create(folder: &Path) -> std::io::Result<(std::fs::File, PathBuf)> {
+/// A new log file in `folder`, with its first line already written, so that a folder that
+/// only seems writable fails here and not later.
+fn create(folder: &Path, header: &str) -> std::io::Result<(std::fs::File, PathBuf)> {
     std::fs::create_dir_all(folder)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -185,49 +225,100 @@ fn create(folder: &Path) -> std::io::Result<(std::fs::File, PathBuf)> {
         })
         .find(|path| !path.exists())
         .ok_or_else(|| std::io::Error::other("too many logs at this time"))?;
-    let file = std::fs::OpenOptions::new()
+    let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)?;
+    file.write_all(format!("{header}\r\n").as_bytes())?;
+    file.flush()?;
     Ok((file, path))
 }
 
 impl Journal {
-    /// Starts the log of this program run in `folder`, reading telemetry frames from `feed`.
-    pub fn start(folder: &Path, feed: FrameFeed) -> Self {
-        let (file, path) = match create(folder) {
-            Ok((file, path)) => (Some(file), Some(path)),
-            Err(error) => {
-                eprintln!("RoadPilot: activity log not written: {error}");
-                (None, None)
-            }
-        };
+    /// Starts the log of this program run in the first of `folders` that can be written,
+    /// reading telemetry frames from `feed`. The file exists with its first line when this
+    /// returns. What fails is kept in [`ActivityLog::problem`].
+    pub fn start(folders: &[PathBuf], feed: FrameFeed) -> Self {
+        let header = Line {
+            level: Level::Info,
+            category: "LOG",
+            detail: false,
+            text: format!("RoadPilot Aktivitätsprotokoll, Build {BUILD}. Alle Zeiten in UTC."),
+        }
+        .format(SystemTime::now());
+        let problem = Problem::default();
+        let mut failures = Vec::new();
+        let created = folders.iter().find_map(|folder| {
+            create(folder, &header)
+                .map_err(|error| failures.push(format!("{}: {error}", folder.display())))
+                .ok()
+        });
+        let (file, path) = created.unzip();
+        if path.is_none() && failures.is_empty() {
+            failures.push("Windows reports no folder for it".into());
+        }
+        if !failures.is_empty() {
+            set_problem(
+                &problem,
+                format!("cannot create in {}", failures.join("; ")),
+            );
+        }
+
         let (tx, rx) = sync_channel(QUEUE_CAPACITY);
-        let _ = SENDER.set(Sender {
+        let sender = Arc::new(Sender {
             tx,
             dropped: AtomicU64::new(0),
         });
         let recent = Recent::default();
+        recent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(header);
         let stop = Arc::new(AtomicBool::new(false));
         let writer = std::thread::Builder::new()
             .name("roadpilot-activity-log".into())
             .spawn({
-                let (recent, stop) = (recent.clone(), stop.clone());
-                move || write(rx, file, &feed, &recent, &stop)
+                let out = Output {
+                    file,
+                    buffer: String::new(),
+                    problem: problem.clone(),
+                };
+                let (recent, stop, sender) = (recent.clone(), stop.clone(), sender.clone());
+                move || write(rx, out, &feed, &recent, &stop, &sender)
             })
-            .map_err(|error| eprintln!("RoadPilot: activity log not started: {error}"))
+            .map_err(|error| set_problem(&problem, format!("not being written: {error}")))
             .ok();
+        if !failures.is_empty() {
+            sender.send(Input::Note {
+                level: Level::Warn,
+                category: "LOG",
+                text: format!("Protokoll nicht anlegbar in: {}", failures.join("; ")),
+            });
+        }
         Self {
             path,
+            problem,
+            sender,
             recent,
             stop,
             writer: Mutex::new(writer),
         }
     }
 
+    /// Makes this the log that [`send`] and [`note`] write to. Once per program run.
+    pub fn install(&self) {
+        let _ = SENDER.set(self.sender.clone());
+    }
+
     pub fn read(&self) -> ActivityLog {
         ActivityLog {
             path: self.path.as_ref().map(|p| p.display().to_string()),
+            problem: self
+                .problem
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+            build: BUILD,
             lines: self
                 .recent
                 .lock()
@@ -258,7 +349,7 @@ impl Journal {
 struct Output {
     file: Option<std::fs::File>,
     buffer: String,
-    failed: bool,
+    problem: Problem,
 }
 
 impl Output {
@@ -283,9 +374,10 @@ impl Output {
             && let Err(error) = file
                 .write_all(self.buffer.as_bytes())
                 .and_then(|()| file.flush())
-            && !std::mem::replace(&mut self.failed, true)
         {
-            eprintln!("RoadPilot: activity log write failed: {error}");
+            set_problem(&self.problem, format!("write failed: {error}"));
+            // Said once; the lines stay readable on the Logs page.
+            self.file = None;
         }
         self.buffer.clear();
     }
@@ -302,26 +394,13 @@ fn note_line(level: Level, category: &'static str, text: String) -> Vec<Line> {
 
 fn write(
     rx: Receiver<Stamped>,
-    file: Option<std::fs::File>,
+    mut out: Output,
     feed: &FrameFeed,
     recent: &Recent,
     stop: &AtomicBool,
+    sender: &Sender,
 ) {
     let mut narrator = Narrator::default();
-    let mut out = Output {
-        file,
-        buffer: String::new(),
-        failed: false,
-    };
-    out.add(
-        note_line(
-            Level::Info,
-            "LOG",
-            "RoadPilot Aktivitätsprotokoll. Alle Zeiten in UTC.".into(),
-        ),
-        SystemTime::now(),
-        recent,
-    );
     let mut dropped = 0;
     loop {
         let stopping = stop.load(SeqCst);
@@ -335,7 +414,7 @@ fn write(
         let frame = feed.current().borrow().clone();
         let lines = narrator.frame(Instant::now(), frame.as_ref());
         out.add(lines, SystemTime::now(), recent);
-        let lost = SENDER.get().map_or(0, |s| s.dropped.load(SeqCst));
+        let lost = sender.dropped.load(SeqCst);
         if lost != dropped {
             out.add(
                 note_line(
@@ -555,18 +634,110 @@ mod tests {
         assert!(back.contains("Aussetzer beendet nach 900 ms"), "{back}");
     }
 
-    #[test]
-    fn the_log_is_written_to_a_new_file_and_closed_with_its_end_line() {
-        let folder = std::env::temp_dir().join("roadpilot-activity-log-test");
+    /// An empty folder of its own for one test.
+    fn scratch(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!(
+            "roadpilot-activity-log-{name}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&folder);
-        let journal = Journal::start(&folder, FrameFeed::new());
-        note(Level::Info, "APP", "hallo");
-        journal.finish();
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    #[test]
+    fn the_file_exists_and_is_readable_as_soon_as_the_log_has_started() {
+        let root = scratch("start");
+        // As under a Documents folder that has no RoadPilot folder yet.
+        let folder = root
+            .join("Eigene Dokumente ü")
+            .join("RoadPilot")
+            .join("logs");
+        let journal = Journal::start(std::slice::from_ref(&folder), FrameFeed::new());
+        // Read at once: nothing has been sent and nothing waited for.
         let read = journal.read();
-        let written = std::fs::read_to_string(read.path.unwrap()).unwrap();
+        let path = PathBuf::from(read.path.expect("a file"));
+        assert_eq!(path.parent(), Some(folder.as_path()));
+        assert_eq!(path.extension().unwrap(), "log");
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(written.contains("Aktivitätsprotokoll, Build "), "{written}");
+        assert!(written.contains(BUILD), "{written}");
+        assert_eq!(read.problem, None);
+
+        journal.sender.send(Input::Note {
+            level: Level::Info,
+            category: "APP",
+            text: "hallo".into(),
+        });
+        journal.finish();
+        let written = std::fs::read_to_string(&path).unwrap();
         assert!(written.contains("APP: hallo"), "{written}");
         assert!(written.contains("Protokoll beendet"), "{written}");
-        assert!(read.lines.iter().any(|l| l.contains("APP: hallo")));
-        std::fs::remove_dir_all(folder).unwrap();
+        assert!(
+            journal
+                .read()
+                .lines
+                .iter()
+                .any(|l| l.contains("APP: hallo"))
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A file where the folder should be: nothing can be created below it.
+    fn blocked(root: &Path, name: &str) -> PathBuf {
+        let file = root.join(name);
+        std::fs::write(&file, "kept").unwrap();
+        file.join("logs")
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_written_is_named_and_the_next_one_is_used() {
+        let root = scratch("fallback");
+        let (first, second) = (blocked(&root, "documents"), root.join("local"));
+        let journal = Journal::start(&[first.clone(), second.clone()], FrameFeed::new());
+        journal.finish();
+        let read = journal.read();
+        let path = PathBuf::from(read.path.unwrap());
+        assert_eq!(path.parent(), Some(second.as_path()));
+        let problem = read.problem.expect("visible on the Logs page");
+        assert!(problem.contains(&first.display().to_string()), "{problem}");
+        let written = std::fs::read_to_string(path).unwrap();
+        assert!(written.contains("Protokoll nicht anlegbar in"), "{written}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("documents")).unwrap(),
+            "kept"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn without_any_writable_folder_the_reason_is_shown_and_the_lines_are_kept() {
+        let root = scratch("blocked");
+        for folders in [vec![blocked(&root, "documents")], Vec::new()] {
+            let journal = Journal::start(&folders, FrameFeed::new());
+            journal.finish();
+            let read = journal.read();
+            assert_eq!(read.path, None);
+            assert!(read.problem.is_some(), "{folders:?}");
+            assert!(read.lines.iter().any(|l| l.contains("Aktivitätsprotokoll")));
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Against the folders Windows reports on this computer. Nothing is created there.
+    #[cfg(windows)]
+    #[test]
+    fn the_log_belongs_into_roadpilot_logs_in_the_windows_documents_folder() {
+        let app = tauri::test::mock_app();
+        let folders = log_folders(&app);
+        let documents = app.path().document_dir().unwrap();
+        assert!(
+            documents.is_absolute() && documents.is_dir(),
+            "{documents:?}"
+        );
+        assert_eq!(folders[0], documents.join("RoadPilot").join("logs"));
+        assert!(folders[0].ends_with(r"RoadPilot\logs"));
+        assert_eq!(folders.len(), 2, "{folders:?}");
+        assert!(folders[1].is_absolute() && folders[1] != folders[0]);
     }
 }

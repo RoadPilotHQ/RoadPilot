@@ -4,6 +4,10 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 export interface ActivityLog {
   /** The complete log file; `null` if it could not be created. */
   path: string | null
+  /** What went wrong with the file. */
+  problem: string | null
+  /** The commit the running program was built from. */
+  build: string
   /** The newest lines, oldest first, without the high-rate ones. */
   lines: string[]
 }
