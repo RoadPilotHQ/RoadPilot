@@ -98,12 +98,14 @@ pub fn game_in_foreground() -> bool {
 /// Windows version as `major.minor build`, for the activity log.
 #[cfg(windows)]
 pub fn os_version() -> Option<String> {
-    use windows_sys::Win32::System::SystemInformation::{GetVersionExW, OSVERSIONINFOW};
+    use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
+    use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+    // Not `GetVersionExW`: without a compatibility manifest it reports Windows 8 (6.2).
     // SAFETY: the structure is plain data with its size set, as the function requires.
     unsafe {
         let mut info: OSVERSIONINFOW = std::mem::zeroed();
         info.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
-        (GetVersionExW(&mut info) != 0).then(|| {
+        (RtlGetVersion(&mut info) >= 0).then(|| {
             format!(
                 "{}.{} Build {}",
                 info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber
@@ -119,6 +121,14 @@ pub fn os_version() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_version_is_the_real_one() {
+        let version = super::os_version().unwrap();
+        // Windows 10 and 11 both report 10.0; the build tells them apart.
+        assert!(version.starts_with("10.0 Build "), "{version}");
+    }
+
     #[test]
     fn raising_the_priority_of_a_fresh_thread_is_reported() {
         let raised = std::thread::spawn(super::raise_current_thread_priority)

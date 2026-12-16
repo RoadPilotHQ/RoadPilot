@@ -63,7 +63,7 @@ RoadPilot is developed in separate repositories. This repository owns the deskto
 | [RoadPilot-Discord](https://github.com/RoadPilotHQ/RoadPilot-Discord) | Discord community infrastructure |
 | [RoadPilot-Docs](https://github.com/RoadPilotHQ/RoadPilot-Docs) | Central documentation |
 
-RoadPilot-Telemetry is in use for live game telemetry. A read-only local WebSocket bridge to RoadPilot-Visualization is implemented but not yet live-verified. RoadPilot-SDK is a separate plugin; the control pipeline writes its protocol to it only while live output is selected. Other integrations and interfaces remain planned.
+RoadPilot-Telemetry is in use for live game telemetry. A read-only local WebSocket bridge to RoadPilot-Visualization is implemented but not yet live-verified. RoadPilot-SDK is a separate plugin; the control pipeline writes commands to it only while live output is selected (the semantical plugin is also asked for its status without it). Other integrations and interfaces remain planned.
 
 The two game plugins are independent. Telemetry (game to RoadPilot) is read-only; the Input SDK plugin (RoadPilot to game) is the only component that can feed the game input, and only while live output is selected and the user has bound its axes in the game. Details: [docs/telemetry.md](docs/telemetry.md#relationship-to-the-input-sdk) and the [input protocol](https://github.com/RoadPilotHQ/RoadPilot-SDK/blob/main/docs/PROTOCOL.md).
 

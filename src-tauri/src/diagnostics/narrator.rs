@@ -850,14 +850,20 @@ impl Narrator {
                 path,
                 status_query,
                 failed_attempts,
+                monitor,
             } => {
                 self.plugin = None;
+                let purpose = if monitor {
+                    " Nur Statusabfrage, es werden keine Befehle gesendet."
+                } else {
+                    ""
+                };
                 self.info(
                     "INPUT",
                     format!(
                         "Verbindung zum Plugin hergestellt: {path} (nach {failed_attempts} \
                          Fehlversuchen). Status: CONNECTED – das belegt noch nicht, dass ATS die \
-                         Eingabe übernimmt"
+                         Eingabe übernimmt.{purpose}"
                     ),
                 );
                 if !status_query {
@@ -868,6 +874,21 @@ impl Narrator {
                     );
                 }
             }
+            PipeEvent::MonitorUnavailable {
+                path,
+                error,
+                attempts,
+            } => self.warn(
+                "PLUGIN",
+                format!(
+                    "Statusabfrage: {path} nicht erreichbar (Versuch {attempts}): {error}. Läuft \
+                     ATS mit dem Input-Plugin, und hält kein anderes Programm die Pipe?"
+                ),
+            ),
+            PipeEvent::CommandsStarted => self.info(
+                "INPUT",
+                "Die Verbindung der Statusabfrage überträgt jetzt Befehle",
+            ),
             PipeEvent::OpenFailed {
                 path,
                 error,

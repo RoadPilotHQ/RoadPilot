@@ -92,7 +92,7 @@ async function open(
 
 it('starts with live output off and needs a confirmation to enable it', async () => {
   const { click, card, driving, sent } = await open(undefined, {}, null, false)
-  expect(card().getByText('Live output off · sends nothing')).toBeTruthy()
+  expect(card().getByText('Live output off · sends no commands')).toBeTruthy()
   expect(card().getByRole('button', { name: 'Start driving' })).toHaveProperty('disabled', true)
   const enable = card().getByRole('button', { name: 'Enable live output' })
   expect(enable).toHaveProperty('disabled', true)

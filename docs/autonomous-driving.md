@@ -33,7 +33,7 @@ window  --------> window watch           own thread; takes live output away when
 - `src-tauri/src/driving/speed_plan.rs`: curve speeds (1.2 m/s² lateral) over the next 500 m, early throttle lift and braking by the deceleration the distance needs.
 - `src-tauri/src/driving/vehicle_model.rs`: what is assumed about the truck. Models and limits: [Phase 10](phase-10.md).
 - `src-tauri/src/control/`: the supervised pipeline of [control.md](control.md), unchanged in its rules. The controller is its request source.
-- `src-tauri/src/control/gate/live.rs`: the only code that writes to the plugin, and only while live output is selected.
+- `src-tauri/src/control/gate/live.rs`: the only code that writes to the plugin. Commands leave only while live output is selected; the [status query](activity-log.md#plugin-status-query) of the semantical plugin runs without it too.
 - The UI (`src/ui/autonomy/`) configures, starts and stops. It is not part of the control loop.
 
 ## Test-track lap

@@ -1,6 +1,6 @@
 # Vehicle dynamics and control calculation (offline)
 
-RoadPilot calculates what an acceleration, braking and steering controller would demand for a solo truck, keeps a profile of the truck's parameters, estimates some of them from the player's own driving and simulates the controllers. **All of this is calculation and observation only.** Nothing is sent to ETS2 or ATS, the input plugin is not opened, the Supervisor stays disabled, the Live Sink and Input Pipe stay inactive and Stage F stays locked. Nothing here is connected to `src-tauri/src/control/`; any live use needs a separate, explicitly authorized phase that routes values through the existing supervisor and its interlocks. Good simulation results are not such an authorization.
+RoadPilot calculates what an acceleration, braking and steering controller would demand for a solo truck, keeps a profile of the truck's parameters, estimates some of them from the player's own driving and simulates the controllers. **All of this is calculation and observation only.** Nothing is sent to ETS2 or ATS, this calculation does not open the input plugin, the Supervisor stays disabled, the Live Sink and Input Pipe stay inactive and Stage F stays locked. Nothing here is connected to `src-tauri/src/control/`; any live use needs a separate, explicitly authorized phase that routes values through the existing supervisor and its interlocks. Good simulation results are not such an authorization.
 
 Source: `src/domain/driving/` (pure TypeScript, no I/O), `src/state/vehicleStore.ts` (local storage), `src/ui/driving/`.
 

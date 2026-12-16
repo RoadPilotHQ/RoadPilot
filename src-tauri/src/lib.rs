@@ -200,6 +200,18 @@ pub fn run() {
                 journal::note(Level::Info, "TAKEOVER", "Lenkübernahme-Erkennung gestartet");
             }
             driving.observe(drive_observer(recorder.clone()));
+            // Asks the semantical plugin for its status, also without live output. It only
+            // reads; without live output no command ever leaves. The plugin takes one client,
+            // so the query can be switched off for tools that need the pipe themselves.
+            if std::env::var_os("ROADPILOT_PLUGIN_STATUS").is_some_and(|v| v == "off") {
+                journal::note(
+                    Level::Info,
+                    "PLUGIN",
+                    "Statusabfrage ohne Live Output ist abgeschaltet (ROADPILOT_PLUGIN_STATUS=off)",
+                );
+            } else {
+                driving.output.enable_status_monitor();
+            }
             let control = ControlSlot::with_output(driving.output.clone());
             let emitter = app.handle().clone();
             if let Err(error) = control.start_observed(

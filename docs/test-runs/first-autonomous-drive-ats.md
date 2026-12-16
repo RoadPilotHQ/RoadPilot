@@ -77,7 +77,7 @@ See [phase-8c-ats-checklist.md](phase-8c-ats-checklist.md) for how to run each. 
 
 **Conditions:** flat, free; the first 100 m of the lap are straight and the curves of the lap are not tighter than 60 m (look at the map before). Start on the straight. Daylight, no traffic, empty trailer or none. Player at the keyboard, one hand at the brake, emergency shortcut known and tried once with nothing driving (the top bar confirms it).
 
-**Before the start** 0. Pedals through the production semantical plugin, once, standing (parking brake on, gear in neutral, recording on): `roadpilot-input-measure pedals`; the recording must show `throttleInput` and `throttleEffective` above 0 for the 0.1 and 0.3 steps. Not yet done: only the prototype was ever tested, and its results do not count.
+**Before the start** 0. Pedals through the production semantical plugin, once, standing (parking brake on, gear in neutral, recording on): `roadpilot-input-measure pedals`; the recording must show `throttleInput` and `throttleEffective` above 0 for the 0.1 and 0.3 steps. Not yet done: only the prototype was ever tested, and its results do not count. If RoadPilot was started with `start-semantic.ps1`, add `-NoStatusQuery`: the plugin takes one client, and the status query would hold the pipe ([activity log](../activity-log.md#plugin-status-query)).
 
 1. ATS closed once. RoadPilot started with the variables of section 2. The panel names the semantical plugin and rate 18, live output is OFF.
 2. Semantical plugin installed (SDK build `-TEST-ONLY` DLLs must not be in the game), M1, M2 and M6 done.

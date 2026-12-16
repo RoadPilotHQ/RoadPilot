@@ -371,6 +371,9 @@ mod sealed {
 pub trait OutputPort: sealed::Sealed + Send + 'static {
     fn mode(&self) -> OperatingMode;
     fn write(&mut self, message: &[u8; MESSAGE_LEN]) -> Delivery;
+    /// Called once per gate period on the gate thread, after the step: for upkeep that sends
+    /// no message, such as asking the plugin for its status. It must not block.
+    fn idle(&mut self, _now: Instant) {}
 }
 
 /// Discards every message and reports truthfully that nothing was transmitted.
@@ -949,7 +952,9 @@ pub struct GateDriver<P: OutputPort> {
 impl<P: OutputPort> GateDriver<P> {
     /// One gate period at `now`.
     pub fn step(&mut self, now: Instant) -> StepReport {
-        self.runner.step(now, &mut self.port)
+        let report = self.runner.step(now, &mut self.port);
+        self.port.idle(now);
+        report
     }
 
     pub fn port(&self) -> &P {
@@ -1008,6 +1013,7 @@ where
     let mut next = Instant::now();
     while !runner.shared.stop.load(SeqCst) {
         runner.step(Instant::now(), &mut port);
+        port.idle(Instant::now());
         // A fixed grid; a late step is not caught up with a burst.
         next += GATE_PERIOD;
         let now = Instant::now();

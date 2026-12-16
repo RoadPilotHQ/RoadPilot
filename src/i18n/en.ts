@@ -771,7 +771,7 @@ export const en = {
     'Records telemetry and what RoadPilot does with it to a file on this computer, including positions. It controls nothing and needs no live output. Enabling live output starts it too. Closing RoadPilot also saves it.',
 
   'autonomy.title': 'Autonomous driving',
-  'autonomy.off': 'Live output off · sends nothing',
+  'autonomy.off': 'Live output off · sends no commands',
   'autonomy.live': 'LIVE · controls the truck',
   'autonomy.input.generic': 'Input: generic plugin. It needs a controller bound in the game.',
   'autonomy.input.semantic':

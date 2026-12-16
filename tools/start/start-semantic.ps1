@@ -11,11 +11,15 @@ It starts an existing build and builds nothing. It refuses a build that is older
 so that a change that was pulled or committed is not mistaken for running; -AllowStale starts it
 anyway.
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File tools\start\start-semantic.ps1 [-TurnRate 18]
+RoadPilot holds the plugin's pipe to ask for its status, and the plugin takes one client only.
+-NoStatusQuery leaves the pipe free until live output is enabled, for roadpilot-input-measure.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\start\start-semantic.ps1 [-TurnRate 18] [-NoStatusQuery]
 #>
 param(
     [ValidateRange(10, 300)][int]$TurnRate = 18,
-    [switch]$AllowStale
+    [switch]$AllowStale,
+    [switch]$NoStatusQuery
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +47,8 @@ if (Get-Process -Name roadpilot -ErrorAction SilentlyContinue) {
 
 $env:ROADPILOT_INPUT = 'semantic'
 $env:ROADPILOT_STEERING_TURN_RATE = "$TurnRate"
+$env:ROADPILOT_PLUGIN_STATUS = if ($NoStatusQuery) { 'off' } else { 'on' }
 Write-Host "ROADPILOT_INPUT=$env:ROADPILOT_INPUT  ROADPILOT_STEERING_TURN_RATE=$env:ROADPILOT_STEERING_TURN_RATE"
 Write-Host 'Check the Driving page: "semantic plugin ... Selected by ROADPILOT_INPUT; protocol 3". Live output is off.'
+if ($NoStatusQuery) { Write-Host 'Plugin status query without live output: off.' }
 Start-Process -FilePath (Resolve-Path -LiteralPath $exe)
