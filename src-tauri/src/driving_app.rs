@@ -219,18 +219,23 @@ pub fn driving_set_live(
     slot: tauri::State<'_, ControlSlot>,
     live: bool,
 ) -> Result<(), String> {
+    let refused = |reason: &str| {
+        driving.note(DriveRecord::OutputRefused {
+            reason: reason.into(),
+        });
+        Err(reason.into())
+    };
     if live && slot.status().state != StateCode::Disabled {
-        return Err("output can only be changed while driving is disabled".into());
+        return refused("output can only be changed while driving is disabled");
     }
     if live && !driving.steering.ready(Instant::now()) {
-        return Err(
+        return refused(
             "live output is locked until A, D and every monitored device have been detected with \
-             the game in front"
-                .into(),
+             the game in front",
         );
     }
     if live && !driving.interface.alive(Instant::now()) {
-        return Err("live output needs a responding window; try again".into());
+        return refused("live output needs a responding window; try again");
     }
     driving.output.set_live(live);
     driving.note(DriveRecord::Output { live });
@@ -257,6 +262,10 @@ pub fn driving_monitor_axis(
     if !driving.steering.monitor_axis(&device, axis, monitored) {
         return Err("unknown device axis".into());
     }
+    driving.note(DriveRecord::Monitoring {
+        target: format!("{device} axis {axis}"),
+        monitored,
+    });
     Ok(())
 }
 
@@ -268,6 +277,10 @@ pub fn driving_monitor_mouse(
 ) -> Result<(), String> {
     while_disabled(&slot)?;
     driving.steering.monitor_mouse(monitored);
+    driving.note(DriveRecord::Monitoring {
+        target: "mouse".into(),
+        monitored,
+    });
     Ok(())
 }
 
@@ -290,6 +303,7 @@ pub async fn stop_driving(driving: &Driving, slot: &ControlSlot, emergency: bool
     if let Some(number) = number {
         driving.emergency_done(number, outcome);
     }
+    driving.note(DriveRecord::StopRequested { emergency, outcome });
 }
 
 #[tauri::command]

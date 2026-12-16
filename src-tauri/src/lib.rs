@@ -12,9 +12,10 @@ mod telemetry;
 
 use control::gate::input_method::InputMethod;
 use control_app::{ABORT_GRACE, ControlSlot, SHUTDOWN_GRACE, STATUS_EVENT, ShutdownOutcome};
+use diagnostics::journal::{self, Journal, Level};
 use diagnostics::recorder::Recorder;
 use diagnostics::session::{self, RecorderControl};
-use driving::Driving;
+use driving::{DriveObserver, DriveRecord, Driving};
 use emergency_shortcut::EmergencyShortcut;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -30,6 +31,7 @@ struct TauriSink(tauri::AppHandle, UpdateBroadcaster);
 
 impl UpdateSink for TauriSink {
     fn publish(&self, update: &TelemetryUpdate) {
+        journal::send(journal::Input::Update(Box::new(update.clone())));
         let _ = self.0.emit(TELEMETRY_EVENT, update);
         let _ = self.1.send(update.clone());
     }
@@ -79,7 +81,63 @@ fn register_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         session::recorder_status,
         session::recorder_start,
         session::recorder_stop,
+        journal::activity_log,
     ])
+}
+
+/// The first lines of the activity log: what runs, where, and with which input plugin.
+fn log_start(method: InputMethod, source: &str) {
+    journal::note(
+        Level::Info,
+        "APP",
+        format!(
+            "RoadPilot {} gestartet ({} Build)",
+            env!("CARGO_PKG_VERSION"),
+            if cfg!(debug_assertions) {
+                "Debug"
+            } else {
+                "Release"
+            },
+        ),
+    );
+    journal::note(
+        Level::Info,
+        "SYSTEM",
+        format!(
+            "{} {} {}, {} Prozessorkerne, WebView {}, Prozess-ID {}",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            platform::os_version().unwrap_or_else(|| "Version unbekannt".into()),
+            std::thread::available_parallelism().map_or(0, usize::from),
+            tauri::webview_version().unwrap_or_else(|_| "unbekannt".into()),
+            std::process::id(),
+        ),
+    );
+    let env = std::env::var(control::gate::input_method::ENV_VAR).ok();
+    for (level, text) in diagnostics::input_lines(method, source, env.as_deref()) {
+        journal::note(level, "INPUT", text);
+    }
+}
+
+/// Hands every drive record to the activity log and to the recorder. Selecting live output
+/// also starts the raw recording, so that no drive goes without its high-rate data.
+fn drive_observer(recorder: RecorderControl) -> DriveObserver {
+    let record_to = recorder.drive_observer();
+    Arc::new(move |record| {
+        journal::drive(record.clone());
+        if matches!(record, DriveRecord::Output { live: true }) {
+            // Only the application's command selects live output, never the control loop.
+            let text = match recorder.start() {
+                Ok(()) => format!(
+                    "Rohdatenaufzeichnung gestartet: {}",
+                    recorder.status().path.unwrap_or_default()
+                ),
+                Err(error) => format!("Rohdatenaufzeichnung nicht neu gestartet: {error}"),
+            };
+            journal::note(Level::Info, "RECORDER", text);
+        }
+        record_to(record);
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -93,23 +151,30 @@ pub fn run() {
             // One pipe server, owned by the engine. Control reads a second receiver of the same
             // frame channel through the feed.
             let feed = FrameFeed::new();
-            // Diagnostics only, and only on request: records every frame and every control log
-            // record. It reads the same frame channel as control and never talks to the game.
-            // Started and stopped by the player, or at once through the environment variable.
             let folder = app
                 .path()
                 .document_dir()
                 .or_else(|_| app.path().app_data_dir())
                 .unwrap_or_else(|_| PathBuf::from("."))
-                .join("RoadPilot")
-                .join("recordings");
-            let recorder = RecorderControl::new(folder, feed.clone());
+                .join("RoadPilot");
+            // The activity log of this run, from here to the exit.
+            app.manage(Journal::start(&folder.join("logs"), feed.clone()));
+            let previous = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |panic| {
+                journal::note(Level::Error, "APP", format!("Programmfehler: {panic}"));
+                previous(panic);
+            }));
+            // Diagnostics only, and only on request: records every frame and every control log
+            // record. It reads the same frame channel as control and never talks to the game.
+            // Started and stopped by the player, or at once through the environment variable.
+            let recorder = RecorderControl::new(folder.join("recordings"), feed.clone());
             if let Some(requested) = Recorder::from_env()
                 && let Err(error) = recorder.adopt(requested)
             {
                 eprintln!("RoadPilot: telemetry recording: {error}");
+                journal::note(Level::Error, "RECORDER", error);
             }
-            let observer = Some(recorder.control_observer());
+            let observer = Some(journal::observe_control(recorder.control_observer()));
             let task = tauri::async_runtime::spawn(engine::run(
                 TauriSink(app.handle().clone(), visualization),
                 latest.clone(),
@@ -120,10 +185,18 @@ pub fn run() {
             // reports control as unavailable; nothing is ever encoded in that case.
             let (method, source) = InputMethod::from_env();
             let driving = Driving::with_selection(method, source);
+            log_start(method, source.code());
             if let Err(error) = driving.steering.clone().spawn() {
                 eprintln!("RoadPilot: steering takeover detection not started: {error}");
+                journal::note(
+                    Level::Error,
+                    "TAKEOVER",
+                    format!("Lenkübernahme-Erkennung nicht gestartet: {error}"),
+                );
+            } else {
+                journal::note(Level::Info, "TAKEOVER", "Lenkübernahme-Erkennung gestartet");
             }
-            driving.observe(recorder.drive_observer());
+            driving.observe(drive_observer(recorder.clone()));
             let control = ControlSlot::with_output(driving.output.clone());
             let emitter = app.handle().clone();
             if let Err(error) = control.start_observed(
@@ -135,6 +208,17 @@ pub fn run() {
                 observer,
             ) {
                 eprintln!("RoadPilot: control runtime not started: {error:?}");
+                journal::note(
+                    Level::Error,
+                    "APP",
+                    format!("Steuerung nicht gestartet: {error:?}"),
+                );
+            } else {
+                journal::note(
+                    Level::Info,
+                    "APP",
+                    "Steuerung gestartet, Live Output ist aus",
+                );
             }
             // Without answers from the window nothing drives.
             let asker = app.handle().clone();
@@ -142,6 +226,11 @@ pub fn run() {
                 let _ = asker.emit(driving_app::PING_EVENT, number);
             }) {
                 eprintln!("RoadPilot: window watchdog not started: {error}");
+                journal::note(
+                    Level::Error,
+                    "HEARTBEAT",
+                    format!("Fensterüberwachung nicht gestartet: {error}"),
+                );
             }
             app.manage(control);
             app.manage(driving);
@@ -150,6 +239,7 @@ pub fn run() {
             let stopper = app.handle().clone();
             app.manage(EmergencyShortcut::start(move || {
                 let app = stopper.clone();
+                journal::note(Level::Warn, "SAFETY", "Notstopp-Tastenkürzel gedrückt");
                 tauri::async_runtime::spawn(async move {
                     driving_app::stop_driving(&app.state(), &app.state(), true).await;
                 });
@@ -186,7 +276,13 @@ pub fn run() {
                             let _ = std::fs::write(path, json);
                         }
                     }
+                    journal::note(Level::Info, "APP", "RoadPilot wird beendet");
                     let outcome = control.shutdown(SHUTDOWN_GRACE, ABORT_GRACE);
+                    journal::note(
+                        Level::Info,
+                        "APP",
+                        format!("Steuerung beendet: {outcome:?}"),
+                    );
                     if !matches!(
                         outcome,
                         ShutdownOutcome::Completed(_) | ShutdownOutcome::NotRunning
@@ -211,6 +307,9 @@ pub fn run() {
                 // written out completely and closed with its end record.
                 if let Some(recorder) = app.try_state::<RecorderControl>() {
                     recorder.finish_on_exit();
+                }
+                if let Some(journal) = app.try_state::<Journal>() {
+                    journal.finish();
                 }
             }
         });

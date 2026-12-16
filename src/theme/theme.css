@@ -1559,6 +1559,24 @@ button:focus-visible {
   margin-top: 10px;
 }
 
+.activity-lines {
+  max-height: 420px;
+  overflow: auto;
+  margin: 0;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.activity-lines .activity-warning {
+  color: var(--amber);
+}
+
+.activity-lines .activity-error {
+  color: var(--red);
+}
+
 .feature {
   justify-content: space-between;
   align-items: center;

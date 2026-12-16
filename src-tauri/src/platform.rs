@@ -95,6 +95,28 @@ pub fn game_in_foreground() -> bool {
             .any(|game| path.ends_with(game))
 }
 
+/// Windows version as `major.minor build`, for the activity log.
+#[cfg(windows)]
+pub fn os_version() -> Option<String> {
+    use windows_sys::Win32::System::SystemInformation::{GetVersionExW, OSVERSIONINFOW};
+    // SAFETY: the structure is plain data with its size set, as the function requires.
+    unsafe {
+        let mut info: OSVERSIONINFOW = std::mem::zeroed();
+        info.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
+        (GetVersionExW(&mut info) != 0).then(|| {
+            format!(
+                "{}.{} Build {}",
+                info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber
+            )
+        })
+    }
+}
+
+#[cfg(not(windows))]
+pub fn os_version() -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

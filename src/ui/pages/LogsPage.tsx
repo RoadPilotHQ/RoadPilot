@@ -1,5 +1,6 @@
 import { useEventLog } from '@/state/DashboardProvider'
 import type { LogEntry } from '@/domain/eventLog'
+import { ActivityLogCard } from '../diagnostics/ActivityLogCard'
 import { Card } from '../components/controls'
 import { useVehicleFormat } from '../vehicle/format'
 
@@ -58,6 +59,7 @@ export function LogsPage() {
         </div>
         <p className="note">{f.t('logs.note')}</p>
       </Card>
+      <ActivityLogCard />
     </div>
   )
 }

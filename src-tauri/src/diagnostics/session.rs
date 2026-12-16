@@ -121,7 +121,7 @@ fn unix_time() -> Duration {
 }
 
 /// `roadpilot-YYYYMMDD-HHMMSS`, in UTC (marked `Z`).
-fn file_stem(unix_seconds: u64) -> String {
+pub(super) fn file_stem(unix_seconds: u64) -> String {
     let (days, rest) = (unix_seconds / 86_400, unix_seconds % 86_400);
     // Civil date from the day number (Howard Hinnant's algorithm).
     let z = days + 719_468;

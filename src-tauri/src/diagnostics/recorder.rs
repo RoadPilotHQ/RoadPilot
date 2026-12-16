@@ -27,7 +27,7 @@
 //! * `feed`: the frame channel was attached, lost or replaced (pipe server restart).
 //! * `drive`: what the driving controller was given and did: route, settings, live output,
 //!   start or refusal, every tick's state (target and truck speed, offset, progress, requests,
-//!   stop reason, pipe writes) and emergency stops. Format 5.
+//!   stop reason, pipe writes, wheel angle and applied pedals) and emergency stops. Format 6.
 //! * `loss`: queue overflows or failed writes since the previous loss record, with totals.
 //! * `end`: last line; how many records were queued, written, lost to a full queue, lost to
 //!   write errors or rejected after the stop, and whether the recording is complete.
@@ -78,7 +78,9 @@ pub const ENV_VAR: &str = "ROADPILOT_TELEMETRY_RECORD";
 /// 1: initial format. 2: frames add `receivedQpc` and `timing`. 3: `tick` lines (diagnostics of
 /// every control tick). 4: `control` lines of category `simAhead` (hits of the simulation-time
 /// shadow check, R7); the epoch cause `backlog` is replaced by `latencyBacklog`.
-pub const FORMAT_VERSION: u32 = 5;
+/// 6: drive steps add `wheelDeg`, `throttleEffective` and `brakeEffective`; drive events
+/// `outputRefused`, `stopRequested` and `monitoring`.
+pub const FORMAT_VERSION: u32 = 6;
 /// Records the queue holds before it overflows: about 4 minutes of 60 Hz frames.
 pub const QUEUE_CAPACITY: usize = 16_384;
 /// How long [`Recorder::finish`] waits for the queue to be written out.
@@ -1217,7 +1219,7 @@ mod tests {
         );
         assert_eq!(frames[2]["timing"]["valid"], false);
         assert_eq!(frames[2]["timing"]["error"], "Missing(Produced)");
-        assert_eq!(lines[0]["formatVersion"], 5);
+        assert_eq!(lines[0]["formatVersion"], 6);
     }
 
     #[test]
@@ -1248,7 +1250,7 @@ mod tests {
         log.tick_diagnostics(tick(14_600));
         recorder.finish(FINISH_TIMEOUT).unwrap();
         let lines = out.lines();
-        assert_eq!(lines[0]["formatVersion"], 5);
+        assert_eq!(lines[0]["formatVersion"], 6);
         let ticks = of_type(&lines, "tick");
         assert_eq!(ticks.len(), 2);
         let late = ticks[1];
@@ -1289,8 +1291,8 @@ mod tests {
         recorder.finish(FINISH_TIMEOUT).unwrap();
 
         let lines = out.lines();
-        assert_eq!(lines[0]["formatVersion"], 5);
-        assert_eq!(FORMAT_VERSION, 5);
+        assert_eq!(lines[0]["formatVersion"], 6);
+        assert_eq!(FORMAT_VERSION, 6);
         let control = of_type(&lines, "control");
         let hits: Vec<(i64, u64)> = control
             .iter()

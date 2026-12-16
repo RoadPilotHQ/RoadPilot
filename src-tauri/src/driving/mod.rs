@@ -196,6 +196,20 @@ pub enum DriveRecord {
     Output {
         live: bool,
     },
+    /// Enabling live output was refused.
+    OutputRefused {
+        reason: String,
+    },
+    /// A controlled or emergency stop was asked for, and what came of it.
+    StopRequested {
+        emergency: bool,
+        outcome: StopOutcome,
+    },
+    /// The player chose what is watched for steering takeover.
+    Monitoring {
+        target: String,
+        monitored: bool,
+    },
     /// A drive was activated.
     Started {
         settings: SettingsRecord,
@@ -223,6 +237,11 @@ pub enum DriveRecord {
         live: bool,
         pipe: &'static str,
         pipe_writes: u64,
+        /// The road-wheel angle the tick was computed with (degrees, positive = left).
+        wheel_deg: Option<f32>,
+        /// What the simulation applies, the player's inputs and ours together.
+        throttle_effective: Option<f32>,
+        brake_effective: Option<f32>,
         /// The semantical regulation of this tick; absent for the generic plugin.
         #[serde(skip_serializing_if = "Option::is_none")]
         steering_loop: Option<rate_steering::LoopRecord>,
@@ -487,6 +506,9 @@ impl RequestSource for Source {
             live: self.driving.output.is_live(),
             pipe: self.driving.output.pipe().code(),
             pipe_writes: self.driving.output.written(),
+            wheel_deg: state.wheel_steering_rot.map(|r| r * 360.0),
+            throttle_effective: state.throttle_effective,
+            brake_effective: state.brake_effective,
             steering_loop: matches!(self.driving.output.method(), InputMethod::Semantic { .. })
                 .then(|| self.rate.record()),
         });

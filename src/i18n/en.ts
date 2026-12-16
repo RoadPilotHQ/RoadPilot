@@ -578,6 +578,13 @@ export const en = {
   'settings.safety.title': 'Safety',
   'settings.safety.note':
     'RoadPilot controls the game only through autonomous driving on the Driving page, after you enable live output there. Live output is off at every start.',
+  'activity.title': 'Activity and diagnostic log',
+  'activity.desktopOnly': 'The activity log is written by the desktop application only.',
+  'activity.empty': 'No entries yet.',
+  'activity.file': 'Complete log of this run: {path}',
+  'activity.noFile': 'The log file could not be created; only these lines are kept.',
+  'activity.note':
+    'Written in German, times in UTC, newest first. Steering, pedal and vehicle values of every control step are in the file only.',
   'logs.title': 'Session log',
   'logs.empty': 'Nothing has happened in this session yet.',
   'logs.clear': 'Clear log',
@@ -758,7 +765,7 @@ export const en = {
   'recorder.folder': 'Recordings are saved in {folder}',
   'recorder.error': 'Recorder: {detail}',
   'recorder.note':
-    'Records telemetry and what RoadPilot does with it to a file on this computer, including positions. It controls nothing and needs no live output. Closing RoadPilot also saves it.',
+    'Records telemetry and what RoadPilot does with it to a file on this computer, including positions. It controls nothing and needs no live output. Enabling live output starts it too. Closing RoadPilot also saves it.',
 
   'autonomy.title': 'Autonomous driving',
   'autonomy.off': 'Live output off · sends nothing',
